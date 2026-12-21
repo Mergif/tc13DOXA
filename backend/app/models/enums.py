@@ -23,27 +23,34 @@ class EducationLevel(str, Enum):  # educationlevel
     DOCTORATE = "doctorate"
 
 
-class JobProfileStatus(str, Enum):  # jobprofilestatus
-    DRAFT = "draft"
-    SUBMITTED = "submitted"
-    CHANGES_REQUESTED = "changes_requested"
-    VALIDATED = "validated"
-    ARCHIVED = "archived"
-
-
-class RecruitmentStrategyStatus(str, Enum):  # recruitmentstrategystatus
-    DRAFT = "draft"
-    SUBMITTED = "submitted"
-    CHANGES_REQUESTED = "changes_requested"
-    APPROVED = "approved"
-    ARCHIVED = "archived"
-
-
 class JobPostingStatus(str, Enum):  # jobpostingstatus
+    """Life of a posting (steps 3-4). Order of the normal path:
+    DRAFT -> PENDING_HR -> HR_APPROVED -> PUBLISHED -> CLOSED.
+    HR_REFUSED goes back to the recruiter: a new plan for the same version can be
+    resubmitted directly (-> PENDING_HR); switching to a new version moves the
+    posting back to DRAFT (the HR comment is kept)."""
+
     DRAFT = "draft"
+    PENDING_HR = "pending_hr"
+    HR_APPROVED = "hr_approved"
+    HR_REFUSED = "hr_refused"
     PUBLISHED = "published"
     CLOSED = "closed"
     CANCELLED = "cancelled"
+
+
+class PostingVersionSource(str, Enum):  # postingversionsource
+    AI_DRAFT = "ai_draft"            # first draft written by the AI service
+    AI_REGENERATE = "ai_regenerate"  # AI revision of a base version, following an instruction
+    MANUAL_EDIT = "manual_edit"      # recruiter edited the content by hand
+
+
+class ReviewDecision(str, Enum):  # reviewdecision
+    """Recruiter decision on one posting version or one channel plan."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    REFUSED = "refused"
 
 
 class DocumentType(str, Enum):  # documenttype
@@ -126,11 +133,10 @@ class NotificationType(str, Enum):  # notificationtype
     REQUEST_APPROVED = "request_approved"
     REQUEST_REJECTED = "request_rejected"
     REQUEST_CLARIFICATION_NEEDED = "request_clarification_needed"
-    JOB_PROFILE_SUBMITTED = "job_profile_submitted"
-    JOB_PROFILE_REVIEWED = "job_profile_reviewed"
+    POSTING_SUBMITTED = "posting_submitted"
+    POSTING_REVIEWED = "posting_reviewed"
     RUBRIC_REQUESTED = "rubric_requested"
-    STRATEGY_SUBMITTED = "strategy_submitted"
-    STRATEGY_REVIEWED = "strategy_reviewed"
+    POSTING_PUBLISHED = "posting_published"
     APPLICATION_RECEIVED = "application_received"
     APPLICATION_STATUS_CHANGED = "application_status_changed"
     MANAGER_INPUT_REQUESTED = "manager_input_requested"

@@ -1,6 +1,6 @@
 # DOXA – Database Schema (13 tables)
 
-> Status: **IMPLEMENTED on 2026-12-21** – migrations `d3e5f7a9b1c2`, `e4f6a8b0c2d4`, `f7a9b1c3d5e6` applied to Neon (head `f7a9b1c3d5e6`). §0 describes the repository as it was *before* implementation.
+> Status: **IMPLEMENTED on 2026-12-21** – migrations `d3e5f7a9b1c2`, `e4f6a8b0c2d4`, `f7a9b1c3d5e6`, `b2d4f6a8c0e1` (steps 3-4 reshape) applied to Neon (head `b2d4f6a8c0e1`). §0 describes the repository as it was *before* implementation.
 > Companion documents: [ERD](database-erd.md) · [Design decisions](database-design-decisions.md) ·
 > [Implementation plan](database-implementation-plan.md) · [Testing plan](database-testing.md)
 
@@ -57,7 +57,7 @@ Also missing: file storage configuration for uploads, candidate self-registratio
 | Spec says | Schema change |
 |---|---|
 | Step 1: the manager specifies responsibilities, required skills and positions; need follows a departure, a new position or increased activity | `recruitment_requests` gets `reason`, `responsibilities`, `required_skills` (with an `essential` flag – innovation scenario "essential vs acquirable skills") |
-| Manager "prepares the evaluation rubric" | `job_profiles.evaluation_rubric` (+ who/when) |
+| Manager "prepares the evaluation rubric" | `job_postings.evaluation_rubric` (+ who/when) |
 | Step 5: each application includes a resume **and the documents requested in the posting** | `job_postings.required_document_types`; `candidate_documents.application_id` for documents submitted with an application |
 | Step 7: interviews, tests or role-playing exercises; evaluators assigned based on skills to assess | `interviewtype` = `INTERVIEW, TEST, ROLE_PLAY`; `interviews.skills_to_assess` |
 | Step 8: recruiter compiles results and forwards to HR | new status `PENDING_DECISION`; `applications.recruiter_summary` |
@@ -93,10 +93,10 @@ Notation in the tables below: **NN** = `NOT NULL`, **NULL** = nullable.
 | `userrole` *(exists – `HR_EVALUATOR` to be removed)* | `MANAGER, RECRUITER, HR_DIRECTOR, INTERNAL_EVALUATOR, OPERATIONAL_EVALUATOR, CANDIDATE` | users.role |
 | `recruitmentrequeststatus` *(exists)* | `PENDING, APPROVED, REJECTED, NEEDS_CLARIFICATION` | recruitment_requests.status |
 | `requestreason` | `REPLACEMENT, NEW_POSITION, ACTIVITY_INCREASE` | recruitment_requests.reason |
-| `educationlevel` | `NONE, SECONDARY, VOCATIONAL, BACHELOR, MASTER, DOCTORATE` | candidate_profiles, job_profiles |
-| `jobprofilestatus` | `DRAFT, SUBMITTED, CHANGES_REQUESTED, VALIDATED, ARCHIVED` | job_profiles.status |
-| `recruitmentstrategystatus` | `DRAFT, SUBMITTED, CHANGES_REQUESTED, APPROVED, ARCHIVED` | recruitment_strategies.status |
-| `jobpostingstatus` | `DRAFT, PUBLISHED, CLOSED, CANCELLED` | job_postings.status |
+| `educationlevel` | `NONE, SECONDARY, VOCATIONAL, BACHELOR, MASTER, DOCTORATE` | candidate_profiles |
+| `jobpostingstatus` | `DRAFT, PENDING_HR, HR_APPROVED, HR_REFUSED, PUBLISHED, CLOSED, CANCELLED` | job_postings.status |
+| `postingversionsource` | `AI_DRAFT, AI_REGENERATE, MANUAL_EDIT` | job_posting_versions.source |
+| `reviewdecision` | `PENDING, APPROVED, REFUSED` | job_posting_versions.decision, channel_plans.decision |
 | `documenttype` | `CV, COVER_LETTER, DIPLOMA, TRANSCRIPT, CERTIFICATE, RECOMMENDATION_LETTER, OTHER` | candidate_documents |
 | `applicationstatus` | `SUBMITTED, UNDER_REVIEW, NEEDS_INFORMATION, SHORTLISTED, INTERVIEW_SCHEDULED, INTERVIEW_COMPLETED, PENDING_DECISION, ACCEPTED, REJECTED, WITHDRAWN` | applications, application_status_history |
 | `hiringdecision` | `SELECT, REJECT` | applications.manager_decision |
@@ -216,6 +216,7 @@ Status workflows and who may trigger each transition are in [database-design-dec
 | reason | requestreason | NN | | **new** – departure / new position / increased activity (spec step 1) |
 | responsibilities | TEXT | NN | | **new** – job responsibilities (spec step 1) |
 | required_skills | JSONB | NN | | **new** – `[{"name": "SQL", "essential": true}, {"name": "Power BI", "essential": false}]` – `essential = false` means "can be acquired after hiring" |
+| job_request | JSONB | NULL | | **added 2026-12-21** – the structured request in the AI service's `JobRequest` format (requirements with level MUST_HAVE / TEACHABLE / NICE_TO_HAVE and reason, positions per city, deadline). Required to start a job posting. CHECK: an object |
 | department | VARCHAR(100) | NN | | |
 | number_of_positions | INTEGER | NN | | CHECK `> 0` *(exists)* |
 | requested_by | UUID | NN | | **FK → users.id** (manager), indexed |
@@ -239,118 +240,110 @@ Status workflows and who may trigger each transition are in [database-design-dec
 
 ---
 
-## 7. `job_profiles`
+## 7. `job_postings`
 
-**Purpose:** the job description **drafted by the recruiter** from the manager's **approved** request (spec step 3) and approved by the HR Director: title, description, required skills, experience, education. It also carries the **evaluation rubric prepared by the manager**. Versioned: a correction produces a new version; a validated version is never edited (except its rubric, see below).
+> Reshaped on 2026-12-21 by migration `b2d4f6a8c0e1` (steps 3-4 with the AI service). Before that, steps 3-4 used `job_profiles` + `recruitment_strategies` + a public `job_postings`; the three tables were empty and were replaced by the three below, keeping the total at 13.
+
+**Purpose:** the header of a job posting: its workflow status, which version is current, which channel plan was submitted to HR, HR's decision, the publication on DOXA, and the manager's evaluation rubric. Candidates apply to it once it is `PUBLISHED`.
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
 | id | UUID | NN | uuid4 | **PK** |
-| recruitment_request_id | UUID | NN | | **FK → recruitment_requests.id** |
-| version | SMALLINT | NN | 1 | 1, 2, 3… per request |
-| title | VARCHAR(200) | NN | | |
-| description | TEXT | NN | | Missions and responsibilities |
-| required_skills | JSONB | NN | | `[{"name": "SQL", "level": "advanced", "mandatory": true}]` |
-| min_years_experience | SMALLINT | NN | 0 | |
-| required_education_level | educationlevel | NN | | |
-| status | jobprofilestatus | NN | `DRAFT` | |
-| created_by | UUID | NN | | **FK → users.id** (recruiter) |
-| submitted_at | TIMESTAMPTZ | NULL | | When sent to HR Director |
-| validated_by | UUID | NULL | | **FK → users.id** (HR Director) |
-| validated_at | TIMESTAMPTZ | NULL | | |
-| review_comment | TEXT | NULL | | Required when changes are requested |
+| recruitment_request_id | UUID | NN | | **FK → recruitment_requests.id**; cannot change |
+| status | jobpostingstatus | NN | `DRAFT` | see workflow below |
+| current_version_id | UUID | NULL | | Composite **FK (current_version_id, id) → job_posting_versions(id, posting_id)**: a version *of this posting* |
+| channel_plan_id | UUID | NULL | | Composite **FK (channel_plan_id, current_version_id) → channel_plans(id, posting_version_id)**: the plan submitted to HR, *of the current version* |
+| submitted_at | TIMESTAMPTZ | NULL | | Last submission to HR |
+| hr_comment | TEXT | NULL | | Comment of HR's latest decision (required when refused) |
+| hr_decided_by / hr_decided_at | UUID / TIMESTAMPTZ | NULL | | **FK → users.id** (HR Director) |
+| required_document_types | JSONB | NN | `'["CV"]'` | `documenttype` names the application must include; always contains `CV` |
+| application_deadline | TIMESTAMPTZ | NULL | | Set at publication |
+| published_at / published_by | TIMESTAMPTZ / UUID | NULL | | **FK → users.id** (recruiter) |
+| closed_at | TIMESTAMPTZ | NULL | | CLOSED or CANCELLED |
 | evaluation_rubric | JSONB | NULL | | Prepared by the manager: `[{"criterion": "SQL", "description": "...", "weight": 30}]` |
-| rubric_prepared_by | UUID | NULL | | **FK → users.id** (manager) |
-| rubric_prepared_at | TIMESTAMPTZ | NULL | | |
-| created_at | TIMESTAMPTZ | NN | now() | |
-| updated_at | TIMESTAMPTZ | NN | now() | |
+| rubric_prepared_by / rubric_prepared_at | UUID / TIMESTAMPTZ | NULL | | **FK → users.id** (manager) |
+| created_by | UUID | NN | | **FK → users.id** (recruiter) |
+| created_at / updated_at | TIMESTAMPTZ | NN | now() | |
 
-**Constraints**
-- `uq_job_profiles_request_version`: UNIQUE(`recruitment_request_id`, `version`)
-- `ck_job_profiles_version`: `version >= 1`
-- `ck_job_profiles_experience`: `min_years_experience BETWEEN 0 AND 50`
-- `ck_job_profiles_skills`: `jsonb_typeof(required_skills) = 'array' AND jsonb_array_length(required_skills) > 0`
-- `ck_job_profiles_validated`: `status <> 'VALIDATED' OR (validated_by IS NOT NULL AND validated_at IS NOT NULL)`
-- `ck_job_profiles_changes_comment`: `status <> 'CHANGES_REQUESTED' OR review_comment IS NOT NULL`
-- `ck_job_profiles_rubric_author`: `(evaluation_rubric IS NULL) = (rubric_prepared_by IS NULL) AND (rubric_prepared_by IS NULL) = (rubric_prepared_at IS NULL)`
-- `ck_job_profiles_rubric_array`: `evaluation_rubric IS NULL OR (jsonb_typeof(evaluation_rubric) = 'array' AND jsonb_array_length(evaluation_rubric) > 0)`
+**Workflow (trigger `trg_job_postings_guard`)**
 
-**Rubric rule:** the rubric is the only part of a profile that may be written after validation, and only by the manager who owns the request, and only until the first evaluation is submitted for a posting of this profile (so every evaluator scores against the same grid). Interviews cannot be scheduled until the rubric exists (service rule).
+```
+DRAFT ──submit──> PENDING_HR ──HR approves──> HR_APPROVED ──publish──> PUBLISHED ──close──> CLOSED
+  ^                    │
+  │ new version        └──HR refuses (comment)──> HR_REFUSED ──new plan, resubmit──> PENDING_HR
+  └──────────────────────────────────────────────────┘
+DRAFT, PENDING_HR, HR_REFUSED, HR_APPROVED ──cancel──> CANCELLED
+```
 
-**Partial unique indexes**
-- `ux_job_profiles_one_validated`: UNIQUE(`recruitment_request_id`) WHERE `status = 'VALIDATED'` – at most one validated version per request
-- `ux_job_profiles_one_open`: UNIQUE(`recruitment_request_id`) WHERE `status IN ('DRAFT','SUBMITTED','CHANGES_REQUESTED')` – at most one version being worked on
+- A posting is inserted as `DRAFT`, for an `APPROVED` request.
+- Going to `PENDING_HR`, `HR_APPROVED` or `PUBLISHED` requires the current version **and** the submitted plan to be `APPROVED` by the recruiter.
+- `PUBLISHED` also requires the request still `APPROVED` and `application_deadline > now()`.
+- `current_version_id` and `channel_plan_id` are frozen outside `DRAFT` / `HR_REFUSED`.
 
-**Indexes:** `ix_job_profiles_status`.
-**Rule (service + trigger):** the parent request must be `APPROVED` to create a profile.
+**CHECKs:** `ck_job_postings_plan_needs_version`, `_submitted` (submitted statuses need version, plan, submitted_at), `_hr_decided`, `_hr_refusal_comment`, `_published` (published_at, published_by, deadline), `_closed`, `_deadline` (deadline after publication), `_required_docs`, `_rubric_author`, `_rubric_array`.
+**Indexes:** `ux_job_postings_one_active` UNIQUE(`recruitment_request_id`) WHERE status NOT IN (`CLOSED`,`CANCELLED`) – one active posting per request; `ix_job_postings_status_deadline` – candidate job board.
 
 ---
 
-## 8. `recruitment_strategies`
+## 8. `job_posting_versions`
 
-**Purpose:** the recruiter's sourcing plan for a validated job profile: channels and search criteria. Approved by the HR Director. Versioned like job profiles.
+**Purpose:** every text of the posting ever produced: the AI's first draft, each AI regeneration (with the recruiter's instruction) and each manual edit. A version is **never modified**; a change is a new version. Only the recruiter's decision is written later, once.
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
 | id | UUID | NN | uuid4 | **PK** |
-| job_profile_id | UUID | NN | | **FK → job_profiles.id** |
-| version | SMALLINT | NN | 1 | |
-| sourcing_channels | JSONB | NN | | `[{"channel": "INTERNAL", "details": "intranet"}, {"channel": "PROFESSIONAL_NETWORK", "details": "LinkedIn"}]`. Allowed `channel` values (spec step 4): `INTERNAL`, `JOB_BOARD`, `PROFESSIONAL_NETWORK`, `RECRUITMENT_AGENCY` – validated by the Pydantic schema |
-| search_criteria | JSONB | NN | `'{}'` | `{"keywords": [...], "regions": [...], "seniority": "junior"}` |
-| notes | TEXT | NULL | | |
-| status | recruitmentstrategystatus | NN | `DRAFT` | |
-| created_by | UUID | NN | | **FK → users.id** (recruiter) |
-| submitted_at | TIMESTAMPTZ | NULL | | |
-| reviewed_by | UUID | NULL | | **FK → users.id** (HR Director) |
-| reviewed_at | TIMESTAMPTZ | NULL | | |
-| review_comment | TEXT | NULL | | |
+| posting_id | UUID | NN | | **FK → job_postings.id** |
+| version_no | SMALLINT | NN | | 1, 2, 3… per posting (numbered under a row lock) |
+| source | postingversionsource | NN | | `AI_DRAFT`, `AI_REGENERATE`, `MANUAL_EDIT` |
+| base_version_id | UUID | NULL | | Version it was made from; composite **FK (base_version_id, posting_id)** → same posting |
+| instruction | TEXT | NULL | | Recruiter's instruction (required for `AI_REGENERATE`) |
+| content | JSONB | NN | | The AI service's `JobPosting` object as returned / edited (title, summary, responsibilities, required / trainable / bonus lines, locations, terms, how_to_apply, full_text) |
+| title | VARCHAR(200) | NN | | Copy of `content.title` for lists |
+| language | VARCHAR(2) | NN | | `fr` or `en` |
+| terms | JSONB | NN | `'{}'` | contract_type, salary_range, work_mode, start_date given by the recruiter |
+| missing | JSONB | NN | `'[]'` | What the AI completeness check says is missing |
+| ready | BOOLEAN | NN | | `= (missing is empty)` (CHECK) |
+| decision | reviewdecision | NN | `PENDING` | Recruiter: `APPROVED` (only if ready) / `REFUSED` |
+| decision_comment | TEXT | NULL | | |
+| decided_by / decided_at | UUID / TIMESTAMPTZ | NULL | | **FK → users.id** (recruiter); set iff decided |
+| tokens | INTEGER | NN | 0 | LLM tokens used (0 for manual edits) |
+| created_by | UUID | NN | | **FK → users.id** |
 | created_at | TIMESTAMPTZ | NN | now() | |
-| updated_at | TIMESTAMPTZ | NN | now() | |
 
-**Constraints**
-- `uq_recruitment_strategies_profile_version`: UNIQUE(`job_profile_id`, `version`)
-- `uq_recruitment_strategies_id_profile`: UNIQUE(`id`, `job_profile_id`) – target of the composite FK from `job_postings`
-- `ck_recruitment_strategies_version`: `version >= 1`
-- `ck_recruitment_strategies_channels`: `jsonb_typeof(sourcing_channels) = 'array' AND jsonb_array_length(sourcing_channels) > 0`
-- `ck_recruitment_strategies_criteria`: `jsonb_typeof(search_criteria) = 'object'`
-- `ck_recruitment_strategies_approved`: `status <> 'APPROVED' OR (reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)`
-- `ck_recruitment_strategies_changes_comment`: `status <> 'CHANGES_REQUESTED' OR review_comment IS NOT NULL`
-
-**Partial unique indexes:** `ux_recruitment_strategies_one_approved` (`job_profile_id`) WHERE `status = 'APPROVED'`; `ux_recruitment_strategies_one_open` (`job_profile_id`) WHERE `status IN ('DRAFT','SUBMITTED','CHANGES_REQUESTED')`.
-**Rule (service + trigger):** the job profile must be `VALIDATED`.
+**Constraints:** UNIQUE(`posting_id`, `version_no`), UNIQUE(`id`, `posting_id`); CHECKs `ck_job_posting_versions_version_no`, `_title`, `_language`, `_content`, `_terms`, `_ready_matches_missing`, `_approve_only_ready`, `_decided`, `_regenerate`, `_tokens`.
+**Trigger `trg_job_posting_versions_guard`:** inserts only while the posting is `DRAFT`/`HR_REFUSED`, starting `PENDING`; every column except the decision is immutable; a decision is taken once, on the current version of an editable posting.
 
 ---
 
-## 9. `job_postings`
+## 9. `channel_plans`
 
-**Purpose:** the public job ad candidates see and apply to. Pinned to one exact job-profile version and one approved strategy.
+**Purpose:** the AI's recommendation of distribution channels and captions for one **approved** version (spec step 4), plus the recruiter's choices. Asking again creates a new plan; all plans are kept.
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
 | id | UUID | NN | uuid4 | **PK** |
-| job_profile_id | UUID | NN | | **FK → job_profiles.id** |
-| recruitment_strategy_id | UUID | NN | | Composite **FK (recruitment_strategy_id, job_profile_id) → recruitment_strategies(id, job_profile_id)** |
-| title | VARCHAR(200) | NN | | Public title (may differ from internal profile title) |
-| public_description | TEXT | NN | | Ad text |
-| required_document_types | JSONB | NN | `'["CV"]'` | Documents the application must include (spec step 5), e.g. `["CV", "COVER_LETTER", "DIPLOMA"]` – values of `documenttype` |
-| status | jobpostingstatus | NN | `DRAFT` | |
-| application_deadline | TIMESTAMPTZ | NN | | |
-| published_at | TIMESTAMPTZ | NULL | | |
-| published_by | UUID | NULL | | **FK → users.id** |
-| closed_at | TIMESTAMPTZ | NULL | | |
-| created_by | UUID | NN | | **FK → users.id** (recruiter) |
-| created_at | TIMESTAMPTZ | NN | now() | |
-| updated_at | TIMESTAMPTZ | NN | now() | |
+| posting_version_id | UUID | NN | | **FK → job_posting_versions.id**, indexed |
+| strategy_note | TEXT | NN | `''` | From the AI |
+| warnings | JSONB | NN | `'[]'` | From the AI (e.g. caption too long) |
+| channels | JSONB | NN | | One object per catalog channel (below) |
+| decision | reviewdecision | NN | `PENDING` | Recruiter |
+| decision_comment | TEXT | NULL | | |
+| decided_by / decided_at | UUID / TIMESTAMPTZ | NULL | | **FK → users.id** |
+| tokens | INTEGER | NN | 0 | |
+| created_by | UUID | NN | | **FK → users.id** |
+| created_at / updated_at | TIMESTAMPTZ | NN | now() | |
 
-**Constraints**
-- `fk_job_postings_strategy_profile`: (`recruitment_strategy_id`, `job_profile_id`) → `recruitment_strategies(id, job_profile_id)` – the strategy **must belong to the same profile**
-- `ck_job_postings_published`: `status NOT IN ('PUBLISHED','CLOSED') OR (published_at IS NOT NULL AND published_by IS NOT NULL)`
-- `ck_job_postings_closed`: `status NOT IN ('CLOSED','CANCELLED') OR closed_at IS NOT NULL`
-- `ck_job_postings_deadline`: `published_at IS NULL OR application_deadline > published_at`
-- `ck_job_postings_required_docs`: `jsonb_typeof(required_document_types) = 'array' AND required_document_types ? 'CV'` – a CV is always required
+`channels` element:
 
-**Indexes:** `ix_job_postings_status_deadline` (`status`, `application_deadline`) – candidate job board; `ix_job_postings_job_profile_id`; `ix_job_postings_recruitment_strategy_id`.
-**Publish rule (service + trigger):** profile `VALIDATED`, strategy `APPROVED`, request `APPROVED`, deadline in the future.
+```json
+{"channel_id": "linkedin", "name": "LinkedIn", "type": "professional_network", "fit": "high",
+ "reason": "...", "recommended": true, "ai_caption": "...",          <- from the AI, never changed
+ "selected": true, "final_caption": "...",                            <- recruiter, while PENDING
+ "published_at": "2027-01-10T09:00:00+00:00", "external_url": "https://..."}  <- after publication
+```
+
+**Constraints:** UNIQUE(`id`, `posting_version_id`); CHECKs `ck_channel_plans_channels` (non-empty array), `_warnings`, `_approved_has_selection` (`channels @> '[{"selected": true}]'`), `_decided`, `_tokens`.
+**Trigger `trg_channel_plans_guard`:** inserts only for an `APPROVED` version of an editable posting; AI fields of every channel (and the channel list itself) can never change; `selected` / `final_caption` only while `PENDING`, on the current version; after the decision only `published_at` / `external_url` may change.
 
 ---
 
@@ -548,10 +541,10 @@ Supporting documents (cover letter, diplomas…) are rows of `candidate_document
 | R3 | candidate_profiles – applications | 1 : 0..N | `applications.candidate_id` | Many applications per candidate |
 | R4 | candidate_documents – applications | 1 : 0..N | `applications.cv_document_id` (+ candidate_id, composite) | The same CV version can be reused for several applications; each application points to exactly one |
 | R5 | users – recruitment_requests | 1 : 0..N (requested_by), 0..1 : 0..N (reviewed_by) | `recruitment_requests` | Author / reviewer |
-| R6 | recruitment_requests – job_profiles | 1 : 0..N (versions), at most 1 VALIDATED | `job_profiles.recruitment_request_id` | Versions of the description |
-| R7 | job_profiles – recruitment_strategies | 1 : 0..N (versions), at most 1 APPROVED | `recruitment_strategies.job_profile_id` | Strategy depends on what is being searched (D2) |
-| R8 | job_profiles – job_postings | 1 : 0..N | `job_postings.job_profile_id` | An ad shows one exact profile version; a profile may be posted more than once |
-| R9 | recruitment_strategies – job_postings | 1 : 0..N | `job_postings.recruitment_strategy_id` (composite with profile) | Ad follows an approved strategy of the same profile |
+| R6 | recruitment_requests – job_postings | 1 : 0..N, at most 1 active | `job_postings.recruitment_request_id` | A new posting only after the previous one is closed / cancelled |
+| R7 | job_postings – job_posting_versions | 1 : 0..N | `job_posting_versions.posting_id` | Full version history |
+| R8 | job_postings → job_posting_versions (current) | 0..1 : 1 | `job_postings.current_version_id` (composite with id) | The version shown and submitted; FK cycle added after both tables |
+| R9 | job_posting_versions – channel_plans | 1 : 0..N | `channel_plans.posting_version_id` | Plans for an approved version; `job_postings.channel_plan_id` points at the one submitted to HR |
 | R10 | job_postings – applications | 1 : 0..N | `applications.job_posting_id` | Candidates apply to ads |
 | R11 | applications – screening_reviews | 1 : 0..N | `screening_reviews.application_id` | Re-screening keeps history (D4) |
 | R12 | applications – interviews | 1 : 0..N | `interviews.application_id` | Several rounds |
@@ -560,6 +553,6 @@ Supporting documents (cover letter, diplomas…) are rows of `candidate_document
 | R15 | applications – application_status_history | 1 : 1..N | `application_status_history.application_id` | Every application has at least its SUBMITTED row |
 | R16 | users – notifications | 1 : 0..N | `notifications.recipient_id` | |
 | R17 | applications / interviews / recruitment_requests – notifications | 0..1 : 0..N each | `notifications.*_id` (nullable, at most one set) | Optional context link |
-| R18 | users – (job_profiles incl. rubric_prepared_by, recruitment_strategies, job_postings, screening_reviews, interviews, evaluations.assigned_by, applications.manager_decision_by / decided_by, status_history.changed_by) | 1 or 0..1 : 0..N | the child table | Actor / accountability columns ("record decisions, their authors, and their dates" – spec) |
+| R18 | users – (job_postings incl. rubric_prepared_by / hr_decided_by, job_posting_versions, channel_plans, screening_reviews, interviews, evaluations.assigned_by, applications.manager_decision_by / decided_by, status_history.changed_by) | 1 or 0..1 : 0..N | the child table | Actor / accountability columns ("record decisions, their authors, and their dates" – spec) |
 
 The only many-to-many in the model is **interviews ↔ users (evaluators)**, implemented by `evaluations`.

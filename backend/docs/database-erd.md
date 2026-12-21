@@ -1,6 +1,6 @@
 # DOXA – Entity-Relationship Diagram
 
-> Status: **IMPLEMENTED on 2026-12-21** – migrations `d3e5f7a9b1c2`, `e4f6a8b0c2d4`, `f7a9b1c3d5e6` applied to Neon (head `f7a9b1c3d5e6`). Matches [database-schema.md](database-schema.md) exactly.
+> Status: **IMPLEMENTED on 2026-12-21** – migrations `d3e5f7a9b1c2`, `e4f6a8b0c2d4`, `f7a9b1c3d5e6`, `b2d4f6a8c0e1` (steps 3-4 reshape) applied to Neon (head `b2d4f6a8c0e1`). Matches [database-schema.md](database-schema.md) exactly.
 
 Every line in the diagrams corresponds to a real foreign key. Notation:
 `||` exactly one · `|o` zero or one · `o{` zero or many · `|{` one or many.
@@ -19,10 +19,9 @@ erDiagram
     applications |o--o{ candidate_documents : "supporting docs (composite FK)"
 
     users ||--o{ recruitment_requests : "requested_by"
-    recruitment_requests ||--o{ job_profiles : "versions"
-    job_profiles ||--o{ recruitment_strategies : "versions"
-    job_profiles ||--o{ job_postings : "published as"
-    recruitment_strategies ||--o{ job_postings : "follows (composite FK)"
+    recruitment_requests ||--o{ job_postings : "one active"
+    job_postings ||--o{ job_posting_versions : "versions"
+    job_posting_versions ||--o{ channel_plans : "channel plans"
     job_postings ||--o{ applications : receives
 
     applications ||--o{ screening_reviews : "screened by"
@@ -103,57 +102,62 @@ erDiagram
         timestamptz updated_at
     }
 
-    job_profiles {
-        uuid id PK
-        uuid recruitment_request_id FK
-        smallint version "UK with request"
-        varchar title
-        text description
-        jsonb required_skills
-        smallint min_years_experience
-        educationlevel required_education_level
-        jobprofilestatus status
-        uuid created_by FK
-        timestamptz submitted_at "nullable"
-        uuid validated_by FK "nullable"
-        timestamptz validated_at "nullable"
-        text review_comment "nullable"
-        jsonb evaluation_rubric "nullable, by manager"
-        uuid rubric_prepared_by FK "nullable"
-        timestamptz rubric_prepared_at "nullable"
-        timestamptz created_at
-        timestamptz updated_at
-    }
-
-    recruitment_strategies {
-        uuid id PK
-        uuid job_profile_id FK
-        smallint version "UK with profile"
-        jsonb sourcing_channels
-        jsonb search_criteria
-        text notes "nullable"
-        recruitmentstrategystatus status
-        uuid created_by FK
-        timestamptz submitted_at "nullable"
-        uuid reviewed_by FK "nullable"
-        timestamptz reviewed_at "nullable"
-        text review_comment "nullable"
-        timestamptz created_at
-        timestamptz updated_at
-    }
-
     job_postings {
         uuid id PK
-        uuid job_profile_id FK
-        uuid recruitment_strategy_id FK "composite with job_profile_id"
-        varchar title
-        text public_description
-        jsonb required_document_types
+        uuid recruitment_request_id FK "one active per request"
         jobpostingstatus status
-        timestamptz application_deadline
+        uuid current_version_id FK "composite with id, nullable"
+        uuid channel_plan_id FK "composite with current_version_id, nullable"
+        timestamptz submitted_at "nullable"
+        text hr_comment "nullable"
+        uuid hr_decided_by FK "nullable"
+        timestamptz hr_decided_at "nullable"
+        jsonb required_document_types
+        timestamptz application_deadline "nullable until published"
         timestamptz published_at "nullable"
         uuid published_by FK "nullable"
         timestamptz closed_at "nullable"
+        jsonb evaluation_rubric "nullable, by manager"
+        uuid rubric_prepared_by FK "nullable"
+        timestamptz rubric_prepared_at "nullable"
+        uuid created_by FK
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    job_posting_versions {
+        uuid id PK
+        uuid posting_id FK
+        smallint version_no "UK with posting"
+        postingversionsource source
+        uuid base_version_id FK "nullable, same posting"
+        text instruction "nullable"
+        jsonb content "AI JobPosting"
+        varchar title
+        varchar language
+        jsonb terms
+        jsonb missing
+        boolean ready
+        reviewdecision decision
+        text decision_comment "nullable"
+        uuid decided_by FK "nullable"
+        timestamptz decided_at "nullable"
+        int tokens
+        uuid created_by FK
+        timestamptz created_at
+    }
+
+    channel_plans {
+        uuid id PK
+        uuid posting_version_id FK
+        text strategy_note
+        jsonb warnings
+        jsonb channels "ai_caption kept, final_caption edited"
+        reviewdecision decision
+        text decision_comment "nullable"
+        uuid decided_by FK "nullable"
+        timestamptz decided_at "nullable"
+        int tokens
         uuid created_by FK
         timestamptz created_at
         timestamptz updated_at
@@ -254,17 +258,15 @@ erDiagram
     %% Recruitment chain
     users ||--o{ recruitment_requests : "requested_by"
     users |o--o{ recruitment_requests : "reviewed_by"
-    recruitment_requests ||--o{ job_profiles : "recruitment_request_id"
-    users ||--o{ job_profiles : "created_by"
-    users |o--o{ job_profiles : "validated_by"
-    users |o--o{ job_profiles : "rubric_prepared_by"
-    job_profiles ||--o{ recruitment_strategies : "job_profile_id"
-    users ||--o{ recruitment_strategies : "created_by"
-    users |o--o{ recruitment_strategies : "reviewed_by"
-    job_profiles ||--o{ job_postings : "job_profile_id"
-    recruitment_strategies ||--o{ job_postings : "recruitment_strategy_id"
+    recruitment_requests ||--o{ job_postings : "recruitment_request_id"
     users ||--o{ job_postings : "created_by"
-    users |o--o{ job_postings : "published_by"
+    users |o--o{ job_postings : "published_by / hr_decided_by / rubric_prepared_by"
+    job_postings ||--o{ job_posting_versions : "posting_id"
+    job_postings |o--|| job_posting_versions : "current_version_id"
+    users ||--o{ job_posting_versions : "created_by / decided_by"
+    job_posting_versions ||--o{ channel_plans : "posting_version_id"
+    job_postings |o--|| channel_plans : "channel_plan_id (submitted)"
+    users ||--o{ channel_plans : "created_by / decided_by"
 
     %% Application lifecycle
     job_postings ||--o{ applications : "job_posting_id"
@@ -294,9 +296,13 @@ erDiagram
 | (`cv_document_id`, `candidate_id`) → `candidate_documents(id, candidate_id)` | applications – CV must belong to the applicant |
 | (`application_id`, `candidate_id`) → `applications(id, candidate_id)` | candidate_documents – supporting document attached only to the uploader's own application |
 | `decided_by IS NULL OR manager_decision IS NOT NULL` + agreement CHECKs | applications – HR Director and manager must both approve the final decision (spec step 9) |
-| (`recruitment_strategy_id`, `job_profile_id`) → `recruitment_strategies(id, job_profile_id)` | job_postings – strategy must belong to the same profile |
+| (`current_version_id`, `id`) → `job_posting_versions(id, posting_id)` | job_postings – the current version belongs to this posting |
+| (`channel_plan_id`, `current_version_id`) → `channel_plans(id, posting_version_id)` | job_postings – the submitted plan belongs to the current version |
+| (`base_version_id`, `posting_id`) → `job_posting_versions(id, posting_id)` | job_posting_versions – a version is based on a version of the same posting |
 | UNIQUE(`job_posting_id`, `candidate_id`) | applications – no double application |
 | UNIQUE(`interview_id`, `evaluator_id`) | evaluations – one evaluation per evaluator per interview |
-| Partial UNIQUE "one VALIDATED profile per request", "one APPROVED strategy per profile" | job_profiles, recruitment_strategies |
+| Partial UNIQUE "one active posting per request" | job_postings |
+| `ready = (missing is empty)`, `decision = APPROVED ⇒ ready` | job_posting_versions – a version the AI says is incomplete cannot be approved |
+| Versions immutable; AI captions immutable; decisions taken once | triggers `trg_job_posting_versions_guard`, `trg_channel_plans_guard` |
 | `num_nonnulls(...) <= 1` | notifications – at most one context link |
-| Status chain (request APPROVED → profile VALIDATED → strategy APPROVED → posting PUBLISHED) | service layer + triggers, see design decision D12 |
+| Status chain (request APPROVED → version + channel plan APPROVED by recruiter → HR_APPROVED → PUBLISHED, deadline in the future) | service layer + trigger `trg_job_postings_guard` |

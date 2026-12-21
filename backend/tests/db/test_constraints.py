@@ -12,25 +12,20 @@ from app.models import (
     CandidateProfile,
     Evaluation,
     JobPosting,
-    JobProfile,
     Notification,
     RecruitmentRequest,
     RecruitmentRequestStatus,
-    RecruitmentStrategy,
     ScreeningReview,
 )
 from app.models.enums import (
     ApplicationStatus,
     DocumentType,
-    EducationLevel,
     EvaluationRecommendation,
     EvaluationStatus,
     HiringDecision,
     InterviewMode,
     JobPostingStatus,
-    JobProfileStatus,
     NotificationType,
-    RecruitmentStrategyStatus,
     RequestReason,
     ScreeningResult,
 )
@@ -129,59 +124,7 @@ def test_rejected_request_needs_comment(session, make):
     refused(session, lambda: setattr(request, "status", RecruitmentRequestStatus.REJECTED))
 
 
-def test_profile_for_pending_request_refused_by_trigger(session, make):
-    request = make.approved_request()
-    session.execute(update(RecruitmentRequest).where(RecruitmentRequest.id == request.id).values(
-        status=RecruitmentRequestStatus.PENDING))
-    refused(session, lambda: make.validated_profile(request))
-
-
-def test_two_validated_profiles_refused(session, make):
-    profile = make.validated_profile()
-    refused(session, lambda: make.add(JobProfile(
-        recruitment_request_id=profile.recruitment_request_id, version=2, title="v2", description="d",
-        required_skills=[{"name": "SQL"}], required_education_level=EducationLevel.MASTER,
-        status=JobProfileStatus.VALIDATED, created_by=profile.created_by,
-        validated_by=profile.validated_by, validated_at=now(),
-    )))
-
-
-def test_validated_profile_needs_validator(session, make):
-    profile = make.validated_profile()
-    refused(session, lambda: setattr(profile, "validated_by", None))
-
-
-def test_rubric_needs_author(session, make):
-    profile = make.validated_profile()
-    refused(session, lambda: setattr(profile, "evaluation_rubric", [{"criterion": "SQL", "weight": 50}]))
-
-
-def test_strategy_for_unvalidated_profile_refused_by_trigger(session, make):
-    profile = make.validated_profile()
-    session.execute(update(JobProfile).where(JobProfile.id == profile.id).values(status=JobProfileStatus.ARCHIVED))
-    refused(session, lambda: make.approved_strategy(profile))
-
-
-def test_posting_with_strategy_of_other_profile_refused(session, make):
-    strategy = make.approved_strategy()
-    other_profile = make.validated_profile()
-    refused(session, lambda: make.posting(strategy, job_profile_id=other_profile.id))
-
-
-def test_publish_with_unapproved_strategy_refused_by_trigger(session, make):
-    strategy = make.approved_strategy()
-    session.execute(update(RecruitmentStrategy).where(RecruitmentStrategy.id == strategy.id).values(
-        status=RecruitmentStrategyStatus.ARCHIVED))
-    refused(session, lambda: make.posting(strategy))
-
-
-def test_publish_with_past_deadline_refused_by_trigger(session, make):
-    refused(session, lambda: make.posting(
-        published_at=now() - timedelta(days=10), application_deadline=now() - timedelta(days=1)))
-
-
-def test_posting_must_require_cv(session, make):
-    refused(session, lambda: make.posting(required_document_types=["COVER_LETTER"]))
+# Postings, versions and channel plans: tests/db/test_postings.py
 
 
 # --------------------------------------------------------------------------- #

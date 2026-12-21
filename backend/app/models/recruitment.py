@@ -40,6 +40,10 @@ class RecruitmentRequest(SQLModel, table=True):
             "char_length(responsibilities) <= 5000",
             name="ck_recruitment_requests_responsibilities_len",
         ),
+        CheckConstraint(
+            "job_request IS NULL OR jsonb_typeof(job_request) = 'object'",
+            name="ck_recruitment_requests_job_request",
+        ),
     )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
@@ -49,6 +53,9 @@ class RecruitmentRequest(SQLModel, table=True):
     responsibilities: str = Field(sa_column=Column(Text, nullable=False))
     # [{"name": "SQL", "essential": true}] - essential=false: can be learned after hiring
     required_skills: list[dict[str, Any]] = jsonb_field(default_factory=list)
+    # Structured request in the AI service's JobRequest format (requirements with
+    # level/reason, positions per city, deadline). Required to draft a posting.
+    job_request: dict[str, Any] | None = jsonb_field(nullable=True)
     department: str = Field(max_length=100, nullable=False)
     number_of_positions: int = Field(gt=0, nullable=False)
 

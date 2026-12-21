@@ -87,7 +87,7 @@ class Factory:
             hashed_password="x", **kw,
         ))
 
-    def approved_request(self, manager=None, hrd=None):
+    def approved_request(self, manager=None, hrd=None, job_request=None):
         from app.models import RecruitmentRequest, RecruitmentRequestStatus, User
         from app.models.enums import RequestReason
         from app.models.user import UserRole
@@ -99,53 +99,122 @@ class Factory:
             responsibilities="Analyse data", required_skills=[{"name": "SQL", "essential": True}],
             department="Finance", number_of_positions=1, requested_by=manager.id,
             status=RecruitmentRequestStatus.APPROVED, reviewed_by=hrd.id, reviewed_at=now(),
+            job_request=job_request,
         ))
 
-    def validated_profile(self, request=None):
-        from app.models import JobProfile
-        from app.models.enums import EducationLevel, JobProfileStatus
+    # ---------------------------------------------------------------- postings
+    def draft_posting(self, request=None, **kw):
+        from app.models import JobPosting
         from app.models.user import UserRole
 
         request = request or self.approved_request()
-        recruiter = self.user(UserRole.RECRUITER)
-        hrd = self.user(UserRole.HR_DIRECTOR)
-        return self.add(JobProfile(
-            recruitment_request_id=request.id, title="Data analyst", description="Desc",
-            required_skills=[{"name": "SQL", "mandatory": True}],
-            required_education_level=EducationLevel.BACHELOR, status=JobProfileStatus.VALIDATED,
-            created_by=recruiter.id, validated_by=hrd.id, validated_at=now(),
-        ))
+        return self.add(JobPosting(recruitment_request_id=request.id, created_by=self.user(UserRole.RECRUITER).id, **kw))
 
-    def approved_strategy(self, profile=None):
-        from app.models import RecruitmentStrategy
-        from app.models.enums import RecruitmentStrategyStatus
+    def version(self, posting=None, ready=True, make_current=True, **kw):
+        """A new version of ``posting`` (numbered after the last one), made current by default."""
+        from sqlalchemy import func, select
+
+        from app.models import JobPostingVersion
+        from app.models.enums import PostingVersionSource
         from app.models.user import UserRole
 
-        profile = profile or self.validated_profile()
-        return self.add(RecruitmentStrategy(
-            job_profile_id=profile.id, sourcing_channels=[{"channel": "INTERNAL", "details": "intranet"}],
-            status=RecruitmentStrategyStatus.APPROVED, created_by=self.user(UserRole.RECRUITER).id,
-            reviewed_by=self.user(UserRole.HR_DIRECTOR).id, reviewed_at=now(),
-        ))
-
-    def posting(self, strategy=None, status=None, **kw):
-        from app.models import JobPosting
-        from app.models.enums import JobPostingStatus
-        from app.models.user import UserRole
-
-        strategy = strategy or self.approved_strategy()
-        status = status or JobPostingStatus.PUBLISHED
-        recruiter = self.user(UserRole.RECRUITER)
-        published = status in (JobPostingStatus.PUBLISHED, JobPostingStatus.CLOSED)
+        posting = posting or self.draft_posting()
+        last = self.s.exec(select(func.max(JobPostingVersion.version_no)).where(
+            JobPostingVersion.posting_id == posting.id)).one()[0] or 0
         values = dict(
-            job_profile_id=strategy.job_profile_id, recruitment_strategy_id=strategy.id,
-            title="Data analyst", public_description="Join us", status=status,
-            application_deadline=now() + timedelta(days=30),
-            published_at=now() if published else None, published_by=recruiter.id if published else None,
-            created_by=recruiter.id,
+            posting_id=posting.id, version_no=last + 1, source=PostingVersionSource.AI_DRAFT,
+            content={"language": "fr", "title": "Analyste de données", "summary": "...", "how_to_apply": "Postulez"},
+            title="Analyste de données", language="fr",
+            terms={"contract_type": "CDI", "salary_range": "80k", "work_mode": "hybrid", "start_date": "2027-02-01"},
+            missing=[] if ready else ["terms: salary_range is missing (placeholder in the text)"], ready=ready,
+            tokens=1200, created_by=self.user(UserRole.RECRUITER).id,
         )
         values.update(kw)
-        return self.add(JobPosting(**values))
+        version = self.add(JobPostingVersion(**values))
+        if make_current:
+            from app.models.enums import JobPostingStatus
+
+            if posting.status == JobPostingStatus.HR_REFUSED:  # revising after an HR refusal
+                posting.status, posting.channel_plan_id = JobPostingStatus.DRAFT, None
+            posting.current_version_id = version.id
+            self.s.flush()
+        return version
+
+    def decide(self, obj, decision=None, **kw):
+        """Record the recruiter's decision on a version or a channel plan."""
+        from app.models.enums import ReviewDecision
+        from app.models.user import UserRole
+
+        recruiter = self.user(UserRole.RECRUITER)  # created first: its flush must not write a half decision
+        obj.decision = decision or ReviewDecision.APPROVED
+        obj.decided_by = recruiter.id
+        obj.decided_at = now()
+        for key, value in kw.items():
+            setattr(obj, key, value)
+        self.s.flush()
+        return obj
+
+    @staticmethod
+    def channel(channel_id="linkedin", selected=True, **kw):
+        values = {
+            "channel_id": channel_id, "name": channel_id.title(), "type": "professional_network",
+            "fit": "high", "reason": "Finance profiles are active there", "recommended": True,
+            "ai_caption": f"AI caption for {channel_id}", "selected": selected,
+            "final_caption": f"AI caption for {channel_id}", "published_at": None, "external_url": None,
+        }
+        values.update(kw)
+        return values
+
+    def plan(self, version=None, channels=None, **kw):
+        from app.models import ChannelPlan
+        from app.models.user import UserRole
+
+        if version is None:
+            version = self.decide(self.version())
+        values = dict(
+            posting_version_id=version.id, strategy_note="Professional network first",
+            warnings=[], channels=channels or [self.channel("linkedin"), self.channel("emploitic", selected=False)],
+            tokens=900, created_by=self.user(UserRole.RECRUITER).id,
+        )
+        values.update(kw)
+        return self.add(ChannelPlan(**values))
+
+    def posting(self, status=None, request=None, application_deadline=None, **kw):
+        """A posting walked through the real workflow up to ``status`` (default PUBLISHED).
+        Extra keyword arguments are set on the posting while it is still a DRAFT."""
+        from app.models.enums import JobPostingStatus as S
+        from app.models.user import UserRole
+
+        status = status or S.PUBLISHED
+        posting = self.draft_posting(request, **kw)
+        if status in (S.DRAFT, S.CANCELLED):
+            if status == S.CANCELLED:
+                posting.status, posting.closed_at = S.CANCELLED, now()
+                self.s.flush()
+            return posting
+        version = self.decide(self.version(posting))
+        plan = self.decide(self.plan(version))
+        posting.channel_plan_id, posting.status, posting.submitted_at = plan.id, S.PENDING_HR, now()
+        self.s.flush()
+        if status == S.PENDING_HR:
+            return posting
+        hrd = self.user(UserRole.HR_DIRECTOR)
+        posting.hr_decided_by, posting.hr_decided_at = hrd.id, now()
+        if status == S.HR_REFUSED:
+            posting.status, posting.hr_comment = S.HR_REFUSED, "Salary range too vague"
+            self.s.flush()
+            return posting
+        posting.status = S.HR_APPROVED
+        self.s.flush()
+        if status == S.HR_APPROVED:
+            return posting
+        posting.status, posting.published_at, posting.published_by = S.PUBLISHED, now(), posting.created_by
+        posting.application_deadline = application_deadline or now() + timedelta(days=30)
+        self.s.flush()
+        if status == S.CLOSED:
+            posting.status, posting.closed_at = S.CLOSED, now()
+            self.s.flush()
+        return posting
 
     def candidate(self):
         from app.models import CandidateProfile
@@ -166,6 +235,7 @@ class Factory:
         values.update(kw)
         return self.add(CandidateDocument(**values))
 
+    # ---------------------------------------------------------------- candidates
     def application(self, posting=None, candidate=None, cv=None, **kw):
         from app.models import Application
 

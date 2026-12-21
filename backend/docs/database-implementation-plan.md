@@ -1,6 +1,6 @@
 # DOXA – SQLModel Implementation Plan
 
-> Status: **IMPLEMENTED on 2026-12-21** – migrations `d3e5f7a9b1c2`, `e4f6a8b0c2d4`, `f7a9b1c3d5e6` applied to Neon (head `f7a9b1c3d5e6`).
+> Status: **IMPLEMENTED on 2026-12-21** – migrations `d3e5f7a9b1c2`, `e4f6a8b0c2d4`, `f7a9b1c3d5e6`, `b2d4f6a8c0e1` (steps 3-4 reshape) applied to Neon (head `b2d4f6a8c0e1`).
 
 ## 0. What was actually done (differences from the plan below)
 

@@ -4,7 +4,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.middleware.request_id import RequestIDMiddleware
 from app.middleware.logging import LoggingMiddleware
-from app.middleware.error_handling import global_exception_handler
+from app.integrations.ai_client import AIServiceError
+from app.middleware.error_handling import (
+    ai_service_exception_handler,
+    global_exception_handler,
+    service_exception_handler,
+)
+from app.services.errors import ServiceError
 
 from app.api.v1.router import api_router
 
@@ -17,6 +23,8 @@ app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
 # Global error handling
 app.add_exception_handler(Exception, global_exception_handler)
+app.add_exception_handler(AIServiceError, ai_service_exception_handler)
+app.add_exception_handler(ServiceError, service_exception_handler)
 
 
 # CORS configuration

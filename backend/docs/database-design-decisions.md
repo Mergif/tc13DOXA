@@ -1,6 +1,6 @@
 # DOXA – Database Design Decisions
 
-> Status: **IMPLEMENTED on 2026-12-21** – migrations `d3e5f7a9b1c2`, `e4f6a8b0c2d4`, `f7a9b1c3d5e6` applied to Neon (head `f7a9b1c3d5e6`).
+> Status: **IMPLEMENTED on 2026-12-21** – migrations `d3e5f7a9b1c2`, `e4f6a8b0c2d4`, `f7a9b1c3d5e6`, `b2d4f6a8c0e1` (steps 3-4 reshape) applied to Neon (head `b2d4f6a8c0e1`).
 > This document explains *why* the schema in [database-schema.md](database-schema.md) looks the way it does, in plain language.
 
 ---
@@ -8,6 +8,8 @@
 ## 1. Answers to the 12 design questions
 
 ### D1. Should `applications` reference `job_postings`, `job_profiles`, or both?
+
+> **Superseded by D13** (steps 3-4 reshape): `job_profiles` and `recruitment_strategies` no longer exist. Kept for the record.
 
 **Only `job_postings`.**
 
@@ -18,6 +20,8 @@
 
 ### D2. Should `recruitment_strategies` belong to `recruitment_requests` or `job_profiles`?
 
+> **Superseded by D13** (steps 3-4 reshape): `job_profiles` and `recruitment_strategies` no longer exist. Kept for the record.
+
 **To `job_profiles`.**
 
 - The workflow orders the phases: request → **profile validated** → strategy. A strategy cannot exist before the profile it searches for.
@@ -26,6 +30,8 @@
 - Alternative considered: strategy → request. Then a posting would need to check "my strategy and my profile belong to the same request", which needs an extra redundant column. Rejected.
 
 ### D3. How is job-profile validation represented?
+
+> **Superseded by D13** (steps 3-4 reshape): `job_profiles` and `recruitment_strategies` no longer exist. Kept for the record.
 
 With **a status column plus "who and when" columns on the same row**, and **versions**:
 
@@ -140,6 +146,16 @@ Why triggers in addition to the service? Your brief says "do not rely only on fr
 
 ---
 
+### D13. Steps 3-4 with the AI service: why job_profiles and recruitment_strategies became versions and channel plans (2026-12-21)
+
+The AI service writes the posting and recommends channels; the backend stores, versions and validates. The first design (recruiter writes a profile, then a strategy, then an ad) did not fit: the AI produces a whole posting at once, every regeneration must be kept, and channel captions come from the AI. Adding `job_posting_versions` and `channel_plans` would have made 15 tables, so the three empty step 3-4 tables were reshaped (migration `b2d4f6a8c0e1`):
+
+- `job_profiles` → **`job_posting_versions`**: immutable snapshots (AI draft / AI regeneration / manual edit), `ready` from the AI completeness check;
+- `recruitment_strategies` → **`channel_plans`**: AI recommendations stored as returned (`ai_caption`), recruiter's `selected` / `final_caption` beside them;
+- `job_postings` → header with `current_version_id` and `channel_plan_id` (the plan submitted to HR), HR decision and publication. The manager's rubric moved here.
+
+The request needed by the AI (requirements with level and reason, positions per city) is stored in `recruitment_requests.job_request`. Applications still reference `job_postings` (D1, D12 unchanged in spirit: a candidate can only apply to a PUBLISHED posting before its deadline).
+
 ## 2. Status workflows
 
 Roles: **MGR** Manager · **REC** Recruiter · **HRD** HR Director · **IEV** Internal evaluator (coordinator) · **OEV** Operational evaluator · **CAN** Candidate · **SYS** automatic.
@@ -155,33 +171,26 @@ PENDING ──approve (HRD)──────────────▶ APPROVE
 
 `APPROVED` and `REJECTED` are final. The resubmit transition is **new** (today the request gets stuck in `NEEDS_CLARIFICATION`).
 
-### 2.2 Job profile
+### 2.2 Job posting, versions and channel plans (steps 3-4)
 
-| From | To | Who |
-|---|---|---|
-| (new) | DRAFT | REC (spec step 3), only if request APPROVED |
-| DRAFT | SUBMITTED | author |
-| SUBMITTED | VALIDATED | HRD |
-| SUBMITTED | CHANGES_REQUESTED | HRD (comment required) |
-| CHANGES_REQUESTED | SUBMITTED | author (after editing) |
-| VALIDATED | ARCHIVED | SYS when a newer version is validated |
-| DRAFT / CHANGES_REQUESTED | ARCHIVED | author (abandon) |
-
-Editing is allowed only in `DRAFT` and `CHANGES_REQUESTED`. Exception: the **evaluation rubric** is written by MGR (owner of the request) at any time before the first evaluation is submitted.
-
-### 2.3 Recruitment strategy and job posting
-
-Strategy: same pattern as the profile (`DRAFT → SUBMITTED → APPROVED | CHANGES_REQUESTED`), author REC, reviewer HRD, only when the profile is `VALIDATED`.
+> Replaces the job-profile / strategy workflows of the first design (see D13). Enforced by the services and by the triggers of migration `b2d4f6a8c0e1`.
 
 Posting:
 
 | From | To | Who | Condition |
 |---|---|---|---|
-| (new) | DRAFT | REC | profile VALIDATED |
-| DRAFT | PUBLISHED | REC | full chain approved, deadline in the future |
-| DRAFT | CANCELLED | REC | |
-| PUBLISHED | CLOSED | REC, or SYS when the deadline passes | |
-| PUBLISHED | CANCELLED | REC, HRD | open applications → REJECTED by SYS with a reason |
+| (new) | DRAFT | REC | request APPROVED, has `job_request`, no other active posting |
+| DRAFT / HR_REFUSED | PENDING_HR | REC (submit) | current version APPROVED and a channel plan of it APPROVED |
+| HR_REFUSED | DRAFT | SYS | when the recruiter saves a new version (old plan link cleared, HR comment kept) |
+| PENDING_HR | HR_APPROVED | HRD | |
+| PENDING_HR | HR_REFUSED | HRD | comment required |
+| HR_APPROVED | PUBLISHED | REC | deadline in the future |
+| PUBLISHED | CLOSED | REC | |
+| DRAFT / PENDING_HR / HR_REFUSED / HR_APPROVED | CANCELLED | REC | |
+
+Version: created `PENDING` by an AI draft, an AI regeneration or a manual edit (only while the posting is DRAFT / HR_REFUSED). REC decides once: `APPROVED` (only if `ready`) or `REFUSED`, only on the current version.
+
+Channel plan: created `PENDING` by the AI for an APPROVED current version. REC changes `selected` / `final_caption` while PENDING, then decides once: `APPROVED` (at least one selected channel, each with a final caption) or `REFUSED`. After publication REC records `published_at` / `external_url` per channel.
 
 ### 2.4 Application (the important one)
 
@@ -244,7 +253,7 @@ Evaluation: `PENDING → SUBMITTED` (the evaluator themself, only once the inter
 
 | Not modelled as a table | Consequence | Mitigation |
 |---|---|---|
-| Request / profile / strategy review history | Only the latest HR comment is stored on each row | Versioning of profiles and strategies keeps old versions; notifications keep each decision message |
+| Request / posting review history | Only the latest HR comment is stored on each row | Every posting version and channel plan is kept; notifications keep each decision message |
 | Departments | Department is free text on `users` and `recruitment_requests` | Use a fixed list in the frontend; easy to migrate to a table later |
 | Application ↔ document join table | A supporting document belongs to one application; reusing it elsewhere means uploading it again | `candidate_documents.application_id` (see D9) |
 | Evaluator availability / calendar | The AI scheduling scenario ("find new time slots") has no availability table | Derive busy slots from `interviews` of each evaluator; free/busy from an external calendar if needed |

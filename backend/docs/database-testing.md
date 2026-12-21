@@ -1,6 +1,6 @@
 # DOXA – Database Testing Plan
 
-> Status: **§2 (constraint and trigger tests) IMPLEMENTED** in `tests/db/test_constraints.py` – 54 tests, all passing. §3–§5 (service, permission, API tests) come with the endpoints.
+> Status: **IMPLEMENTED.** 219 tests: database rules (`tests/db/`), AI client (`tests/integrations/`) and API endpoints of steps 3-4 (`tests/api/`). How to run them and what each folder covers: [steps-3-4-postings.md §5](steps-3-4-postings.md#5-how-to-test-it-yourself).
 
 ### How to run
 

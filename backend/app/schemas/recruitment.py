@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.integrations.ai_schemas import JobRequest
 from app.models.enums import RequestReason
 from app.models.recruitment import RecruitmentRequestStatus
 
@@ -45,6 +46,9 @@ class RecruitmentRequestCreate(BaseModel):
     )
     department: str = Field(min_length=1, max_length=100, examples=["Engineering"])
     number_of_positions: int = Field(gt=0, le=1000, examples=[2])
+    # Structured version of the request in the AI service's format (produced by
+    # the AI request assistant). Optional here, required to draft a job posting.
+    job_request: JobRequest | None = None
 
     @field_validator("title", "description", "responsibilities", "department")
     @classmethod
@@ -66,6 +70,7 @@ class RecruitmentRequestRead(BaseModel):
     required_skills: list[RequiredSkill]
     department: str
     number_of_positions: int
+    job_request: JobRequest | None
     requested_by: UUID
     status: RecruitmentRequestStatus
     hr_comment: str | None

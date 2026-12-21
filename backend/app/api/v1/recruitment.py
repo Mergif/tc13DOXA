@@ -101,8 +101,11 @@ def create_request(
     session: SessionDep,
     user: CreatePermissionUser,
 ) -> RecruitmentRequest:
+    data = payload.model_dump(exclude={"job_request"})
+    if payload.job_request is not None:
+        data["job_request"] = payload.job_request.model_dump(mode="json")
     request = RecruitmentRequest(
-        **payload.model_dump(),
+        **data,
         requested_by=user.id,
         status=RecruitmentRequestStatus.PENDING,
     )

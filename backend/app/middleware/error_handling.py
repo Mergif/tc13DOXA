@@ -27,3 +27,15 @@ async def global_exception_handler(
             "request_id": request_id,
         },
     )
+
+async def service_exception_handler(request: Request, exc: Exception):
+    """ServiceError (NotFound, Conflict, ...) -> its status with {"detail": ...}."""
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
+async def ai_service_exception_handler(request: Request, exc: Exception):
+    """AIServiceError -> its own status (502/503/504) with a readable detail."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "ai_service_status": exc.upstream_status},
+    )
