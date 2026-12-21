@@ -12,6 +12,9 @@ class ApplicationStatus(str, Enum):
     SUBMITTED = "submitted"
     UNDER_REVIEW = "under_review"
     SHORTLISTED = "shortlisted"
+    INTERVIEWING = "interviewing"
+    EVALUATION_PENDING = "evaluation_pending"
+    ACCEPTED = "accepted"
     REJECTED = "rejected"
 
 

@@ -2,7 +2,8 @@ from sqlmodel import SQLModel
 
 from app.database.session import engine
 from app.models import (  # noqa: F401  (enregistre les tables)
-    application, candidate_document, condidate, job_profile, screening, user,
+    application, candidate_document, condidate, evaluation, interview,
+    job_profile, notification, screening, user,
 )
 
 

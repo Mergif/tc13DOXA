@@ -29,7 +29,7 @@ TRANSITIONS = {
 def change_status(
     session: Session, application: Application, new: S, user: User, comment: str | None
 ) -> None:
-    if new not in TRANSITIONS[application.status]:
+    if new not in TRANSITIONS.get(application.status, set()):
         raise HTTPException(409, f"Cannot go from {application.status.value} to {new.value}")
     session.add(ApplicationStatusHistory(
         application_id=application.id, old_status=application.status,

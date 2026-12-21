@@ -68,11 +68,13 @@ class Permission(str, Enum):
 
     # Evaluation and decision
     EVALUATION_SUBMIT = "evaluation:submit"
+    EVALUATION_COORDINATE = "evaluation:coordinate"
     EVALUATION_VIEW_ASSIGNED = "evaluation:view_assigned"
     EVALUATION_VIEW_ALL = "evaluation:view_all"
     CANDIDATE_OPINION_GIVE = "candidate_opinion:give"
     SHORTLIST_SUBMIT = "shortlist:submit"            # recruiter -> HR director
     DECISION_MAKE = "decision:make"
+    DECISION_PARTICIPATE = "decision:participate"
 
     # Administration
     AUDIT_VIEW = "audit:view"
@@ -98,6 +100,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
         P.APPLICATION_VIEW_ASSIGNED,
         P.EVALUATION_VIEW_ASSIGNED,
         P.CANDIDATE_OPINION_GIVE,
+        P.DECISION_PARTICIPATE,
     }),
     UserRole.RECRUITER: frozenset({
         P.JOB_REQUEST_VIEW_ALL,
@@ -105,6 +108,7 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
         P.APPLICATION_VIEW_ALL,
         P.APPLICATION_SCREEN,
         P.INTERVIEW_SCHEDULE,
+        P.EVALUATION_COORDINATE,
         P.EVALUATION_VIEW_ALL,
         P.SHORTLIST_SUBMIT,
     }),
@@ -115,13 +119,17 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
         P.SOURCING_STRATEGY_APPROVE,
         P.APPLICATION_VIEW_ALL,
         P.INTERVIEW_SCHEDULE,        # can order an extra interview
+        P.EVALUATION_COORDINATE,
         P.EVALUATION_VIEW_ALL,
         P.DECISION_MAKE,
         P.AUDIT_VIEW,
         P.USER_MANAGE,
     }),
     UserRole.OPERATIONAL_EVALUATOR: _EVALUATOR,
-    UserRole.HR_EVALUATOR: _EVALUATOR,
+    UserRole.HR_EVALUATOR: _EVALUATOR | frozenset({
+        P.EVALUATION_COORDINATE,
+        P.EVALUATION_VIEW_ALL,
+    }),
     UserRole.CANDIDATE: frozenset({
         P.APPLICATION_SUBMIT,
         P.APPLICATION_VIEW_OWN,

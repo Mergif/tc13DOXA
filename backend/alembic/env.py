@@ -10,6 +10,12 @@ import app.models.condidate
 from app.core.config import settings
 from app.database.session import engine
 import app.models.user  # Enregistre User dans SQLModel.metadata.
+import app.models.application
+import app.models.evaluation
+import app.models.interview
+import app.models.job_profile
+import app.models.notification
+import app.models.screening
 
 config = context.config
 
