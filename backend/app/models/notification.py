@@ -23,6 +23,10 @@ class Notification(SQLModel, table=True):
             "recipient_id",
             postgresql_where=text("read_at IS NULL"),
         ),
+        # FK lookups (delete of a request / application / interview, notifications of one target).
+        # Partial: most notifications point at no target of that kind.
+        *(Index(f"ix_notifications_{column}", column, postgresql_where=text(f"{column} IS NOT NULL"))
+          for column in ("recruitment_request_id", "application_id", "interview_id")),
     )
 
     id: uuid.UUID = uuid_pk()

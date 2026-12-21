@@ -3,7 +3,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Enum as SAEnum, Text, func
+from sqlalchemy import CheckConstraint, Column, DateTime, Enum as SAEnum, Index, Text, func, text
 from sqlmodel import Field, SQLModel
 
 from app.models.base import enum_field, jsonb_field, optional_datetime_field
@@ -46,6 +46,7 @@ class RecruitmentRequest(SQLModel, table=True):
             "job_request IS NULL OR jsonb_typeof(job_request) = 'object'",
             name="ck_recruitment_requests_job_request",
         ),
+        Index("ix_recruitment_requests_requested_by_created", "requested_by", text("created_at DESC")),
         CheckConstraint(
             "assistant IS NULL OR jsonb_typeof(assistant) = 'object'",
             name="ck_recruitment_requests_assistant",
@@ -73,7 +74,8 @@ class RecruitmentRequest(SQLModel, table=True):
     department: str | None = Field(default=None, max_length=100, nullable=True)
     number_of_positions: int | None = Field(default=None, gt=0, nullable=True)
 
-    requested_by: uuid.UUID = Field(foreign_key="users.id", nullable=False, index=True)
+    # indexed by ix_recruitment_requests_requested_by_created (a manager's requests, newest first)
+    requested_by: uuid.UUID = Field(foreign_key="users.id", nullable=False)
     status: RecruitmentRequestStatus = Field(
         default=RecruitmentRequestStatus.PENDING,
         sa_column=Column(

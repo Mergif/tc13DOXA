@@ -111,6 +111,9 @@ class JobPosting(SQLModel, table=True):
             unique=True,
             postgresql_where=text("status NOT IN ('CLOSED', 'CANCELLED')"),
         ),
+        # The partial index above only serves active postings: lookups by request (any status),
+        # the manager's visibility join and FK checks when a draft request is deleted use this one.
+        Index("ix_job_postings_recruitment_request_id", "recruitment_request_id"),
         Index("ix_job_postings_status_deadline", "status", "application_deadline"),
     )
 
