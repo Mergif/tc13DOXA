@@ -45,8 +45,10 @@ AI drafts it (background) → recruiter edits/regenerates/approves version → b
 - [x] P7 RAG search endpoint with permissions
 - [x] P7b tests for P1-P7 (tests/api/test_ai_integration_api.py, tests/integrations/test_ai_client.py)
 - [x] P8 env (.env files written, git-ignored), 270 backend + 158 ai tests, alembic check, commit
-- [ ] P9 apply migration c3e5a7b9d1f2 to Neon neondb (ask first), fill LLM_API_KEY in ai/.env, live smoke test
-- [ ] P10 push integration-back-ai (ask first); then frontend integration
+- [x] P9a migration c3e5a7b9d1f2 applied to Neon neondb (2026-12-21; still 13 tables)
+- [ ] P9b fill LLM_API_KEY in ai/.env, start ai service, live smoke test (real CV)
+- [x] P10a pushed origin/integration-back-ai
+- [ ] P10b frontend integration
 
 Tests (from backend/): local PG cluster or temp Neon DB via TEST_DATABASE_URL; AI tests from ai/: `.venv/bin/pytest -q`.
 
