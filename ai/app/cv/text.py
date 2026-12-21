@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 
 from pypdf import PdfReader
 
+from app.security import strip_invisible
+
 # Section headings seen in the CVs (French and English), lower-case, without accents.
 HEADINGS = [
     "profil", "profile", "summary", "resume", "a propos", "about me", "objectif", "objective",
@@ -55,6 +57,7 @@ def pdf_to_text(data: bytes) -> str:
 
 
 def clean_text(text: str) -> str:
+    text = strip_invisible(text)
     text = _SPACED_ACCENT.sub(r"\2\1", text)
     text = unicodedata.normalize("NFC", text)
     text = text.replace("\u00a0", " ").replace("’", "'")

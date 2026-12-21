@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, model_validator
 from app import embeddings, llm
 from app.llm import tokens_used
 from app.request_assistant.schema import JobRequest, Level
+from app.security import detect_injection_signals, format_warning, scrub_prompt_leak, wrap_untrusted
 
 from .prompt import JUDGE_SYSTEM, JUDGE_USER
 from .rank import PoolChunk, Ranked, rank_pool
@@ -28,6 +29,10 @@ PARALLEL = 5
 MAX_ITEMS = 30  # items shown to the judge per candidate (the most relevant ones + the headline)
 TIMEOUT = 120   # the gateway slows down under load (e.g. during a bulk extraction)
 NOTE_CHARS = 110
+_PROMPT_MARKERS = (
+    "You help Doxa's recruiter pre-screen ONE candidate",
+    "WEIGH THE EVIDENCE",
+)
 
 
 def structured_llm(schema, temperature: float) -> Runnable:
@@ -177,9 +182,19 @@ def judge_one(req: JobRequest, chunks: list[PoolChunk], ranked: Ranked, language
     wanted = [i for q in req.requirements for i in ranked.top_items.get(q.id, [])]
     wanted += [c.item_id for c in chunks if c.section == "languages"]  # cheap, and language requirements are common
     chain = llm.structured_chain(_prompt(language), structured_llm(JudgeOutput, 0.0))
-    result = chain.invoke({"requirements": requirements_text(req), "items": items_text(chunks, wanted)})
+    result = chain.invoke({
+        "requirements": wrap_untrusted("requirements", requirements_text(req)),
+        "items": wrap_untrusted("candidate_items", items_text(chunks, wanted)),
+    })
     verdicts, warnings = check_verdicts(result["parsed"], req, chunks)
-    return verdicts, result["parsed"].summary.strip(), warnings, tokens_used(result.get("raw"))
+    scrubbed_verdicts = []
+    for v in verdicts:
+        note, n_warn = scrub_prompt_leak(v.note, language, _PROMPT_MARKERS)
+        warnings.extend(n_warn)
+        scrubbed_verdicts.append(CheckedVerdict(v.requirement_id, v.label, v.level, v.verdict, note, v.evidence))
+    summary, s_warn = scrub_prompt_leak(result["parsed"].summary.strip(), language, _PROMPT_MARKERS)
+    warnings.extend(s_warn)
+    return scrubbed_verdicts, summary, warnings, tokens_used(result.get("raw"))
 
 
 @dataclass
@@ -203,7 +218,10 @@ def screen(req: JobRequest, pool: list[PoolChunk], top_n: int = 30, judge_cv_ids
     for i, r in enumerate(ranked, 1):
         best = {qid: (None if e is None else {"item_id": e.item_id, "text": e.text, "quote": e.quote, "score": e.score})
                 for qid, e in r.per_requirement.items()}
-        candidates.append(ScreenedCandidate(r.cv_id, i, r.score, best))
+        cv_text = "\n".join(f"{c.text} {c.quote}" for c in by_cv[r.cv_id])
+        sec_signals = detect_injection_signals(cv_text)
+        sec_warnings = [format_warning(f"CV {r.cv_id}", sec_signals)] if sec_signals else []
+        candidates.append(ScreenedCandidate(r.cv_id, i, r.score, best, warnings=sec_warnings))
 
     to_judge = [c for c in candidates if (c.cv_id in judge_cv_ids if judge_cv_ids is not None else c.rank <= top_n)]
     ranked_by_cv = {r.cv_id: r for r in ranked}
@@ -224,7 +242,8 @@ def screen(req: JobRequest, pool: list[PoolChunk], top_n: int = 30, judge_cv_ids
                 continue
             verdicts, summary, warnings, t = out
             tokens += t
-            c.judged, c.verdicts, c.summary, c.warnings = True, verdicts, summary, warnings
+            c.judged, c.verdicts, c.summary = True, verdicts, summary
+            c.warnings = list(dict.fromkeys([*c.warnings, *warnings]))
             c.suggestion = suggest(verdicts)
             c.reason = draft_reason(c.suggestion, verdicts, language)
     if not any(c.judged for c in to_judge) and to_judge:

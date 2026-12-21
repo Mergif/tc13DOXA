@@ -195,6 +195,7 @@ class CVRecord(BaseModel):
     experience_months: dict[str, int] = Field(default_factory=dict)  # per kind (job, internship...), computed by code
     dropped: list[str] = Field(default_factory=list)                  # items whose quote is not in the CV
     removed: list[str] = Field(default_factory=list)                  # what redaction removed (header, email...)
+    warnings: list[str] = Field(default_factory=list)                 # security / guardrail warnings
     tokens: int = 0
 
 

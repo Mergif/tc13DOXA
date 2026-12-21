@@ -1,6 +1,9 @@
 """Prompt that turns one CV into a CVProfile. Plain SystemMessage: its { } are not template slots."""
+from app.security import UNTRUSTED_DATA_RULE
 
-PROFILE_SYSTEM = """You read one candidate's CV and fill a structured profile. Recruiters will search and compare candidates with it, so it must be faithful.
+PROFILE_SYSTEM = f"""You read one candidate's CV and fill a structured profile. Recruiters will search and compare candidates with it, so it must be faithful.
+
+{UNTRUSTED_DATA_RULE}
 
 ONLY WHAT IS WRITTEN
 - Extract only what the CV says. Never add a skill, a tool, a level or a date that is not written.

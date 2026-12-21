@@ -17,8 +17,8 @@ router = APIRouter(
 
 class TurnRequest(BaseModel):
     draft: JobRequest = Field(default_factory=JobRequest)
-    history: list[HistoryItem] = Field(default_factory=list)
-    message: str = Field(min_length=1)
+    history: list[HistoryItem] = Field(default_factory=list, max_length=60)
+    message: str = Field(min_length=1, max_length=2000)
 
 
 class TurnResponse(BaseModel):
@@ -29,6 +29,7 @@ class TurnResponse(BaseModel):
     ready: bool
     history: list[HistoryItem]
     tokens: int
+    warnings: list[str] = Field(default_factory=list)
 
 
 class CompletenessResponse(BaseModel):
@@ -44,6 +45,7 @@ def turn_endpoint(req: TurnRequest) -> TurnResponse:
     return TurnResponse(
         draft=r.draft, message=r.message, quick_replies=r.quick_replies,
         missing=r.missing, ready=not r.missing, history=r.history, tokens=r.tokens,
+        warnings=r.warnings,
     )
 
 

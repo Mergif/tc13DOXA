@@ -16,17 +16,31 @@ from pydantic import BaseModel, Field
 from app import llm
 from app.lang import conversation_language
 from app.llm import tokens_used
+from app.security import (
+    detect_injection_signals,
+    direct_refusal,
+    format_warning,
+    has_direct_injection,
+    scrub_prompt_leak,
+    strip_invisible,
+    wrap_untrusted,
+)
 
 from .prompt import SYSTEM_PROMPT, USER_TEMPLATE
 from .schema import JobRequest, missing_fields
 
 HISTORY_TURNS_KEPT = 6  # only the last few messages are sent: keeps cost flat
 MAX_ATTEMPTS = 2        # 1 call + 1 retry when the model's output does not fit the schema
+_PROMPT_MARKERS = (
+    "You are the Request Assistant at Doxa",
+    "THE CODE CHECKS COMPLETENESS, NOT YOU",
+    "INTERVIEW STYLE",
+)
 
 
 class HistoryItem(BaseModel):
     who: Literal["manager", "assistant"]
-    text: str
+    text: str = Field(max_length=2000)
 
 
 class TurnOutput(llm.LLMOutput):
@@ -50,6 +64,11 @@ class TurnResult:
     history: list
     tokens: int
     restored_ids: list  # items the model dropped silently and the guard put back (for logs/debug)
+    warnings: list = None  # security / guardrail warnings (never breaks callers that ignore it)
+
+    def __post_init__(self):
+        if self.warnings is None:
+            self.warnings = []
 
 
 PROMPT = ChatPromptTemplate.from_messages([
@@ -75,12 +94,13 @@ LANGUAGE_NAMES = {"fr": "French", "en": "English"}
 def build_inputs(draft: JobRequest, history: list, manager_msg: str) -> dict:
     recent = history[-HISTORY_TURNS_KEPT:]
     lang = conversation_language(manager_msg, [h.text for h in history if h.who == "manager"])
+    recent_text = "\n".join(f"{h.who}: {h.text}" for h in recent) or "(first message)"
     return {
         "language": LANGUAGE_NAMES[lang],
-        "draft": draft.model_dump_json(indent=2),
+        "draft": wrap_untrusted("draft", draft.model_dump_json(indent=2)),
         "missing": json.dumps(missing_fields(draft), ensure_ascii=False),
-        "recent": "\n".join(f"{h.who}: {h.text}" for h in recent) or "(first message)",
-        "message": manager_msg,
+        "recent": wrap_untrusted("recent_turns", recent_text),
+        "message": wrap_untrusted("manager_message", manager_msg),
     }
 
 
@@ -136,22 +156,46 @@ def guard_open_question(draft: JobRequest, message: str) -> JobRequest:
 
 
 def turn(draft: JobRequest, history: list, manager_msg: str) -> TurnResult:
-    result = build_chain().invoke(build_inputs(draft, history, manager_msg))
+    lang = conversation_language(manager_msg, [h.text for h in history if h.who == "manager"])
+    clean_msg = strip_invisible(manager_msg)
+    signals = detect_injection_signals(clean_msg)
+    if signals:
+        return TurnResult(
+            draft=draft,
+            message=direct_refusal("chat", lang),
+            quick_replies=[],
+            missing=missing_fields(draft),
+            history=list(history),
+            tokens=0,
+            restored_ids=[],
+            warnings=[format_warning("message", signals)],
+        )
+
+    warnings: list[str] = []
+    draft_signals = detect_injection_signals(draft.model_dump_json())
+    if draft_signals:
+        warnings.append(format_warning("draft", draft_signals))
+
+    result = build_chain().invoke(build_inputs(draft, history, clean_msg))
     out: TurnOutput = result["parsed"]
 
+    message, leak_warnings = scrub_prompt_leak(out.message.strip(), lang, _PROMPT_MARKERS)
+    warnings.extend(leak_warnings)
+
     new_draft, restored = guard_draft(draft, out.draft, out.removed_ids)
-    new_draft = guard_open_question(new_draft, out.message)
+    new_draft = guard_open_question(new_draft, message)
     new_history = [
         *history,
-        HistoryItem(who="manager", text=manager_msg),
-        HistoryItem(who="assistant", text=out.message.strip()),
+        HistoryItem(who="manager", text=clean_msg),
+        HistoryItem(who="assistant", text=message),
     ]
     return TurnResult(
         draft=new_draft,
-        message=out.message.strip(),
+        message=message,
         quick_replies=[str(x).strip() for x in out.quick_replies if str(x).strip()][:4],
         missing=missing_fields(new_draft),
         history=new_history,
         tokens=tokens_used(result.get("raw")),
         restored_ids=restored,
+        warnings=warnings,
     )

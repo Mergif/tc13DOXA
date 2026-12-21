@@ -15,8 +15,17 @@ from langchain_core.runnables import Runnable
 from pydantic import BaseModel, Field, field_validator
 
 from app import llm
+from app.lang import detect as detect_lang
 from app.llm import tokens_used
 from app.request_assistant.schema import JobRequest
+from app.security import (
+    detect_injection_signals,
+    direct_refusal,
+    format_warning,
+    scrub_prompt_leak,
+    strip_invisible,
+    wrap_untrusted,
+)
 
 from .catalog import CHANNELS, CHANNELS_BY_ID
 from .prompt import CHANNELS_SYSTEM, CHANNELS_USER, DRAFT_SYSTEM, DRAFT_USER
@@ -24,6 +33,18 @@ from .schema import JobPosting, Lang, RequirementLine, Terms, assemble_posting, 
 
 MAX_CAPTIONED = 3
 Fit = Literal["high", "medium", "low"]
+_DRAFT_PROMPT_MARKERS = (
+    "You write job postings for Doxa",
+    "YOUR JOB IS THE WORDING, NOT THE CONTENT",
+)
+_CHANNELS_PROMPT_MARKERS = (
+    "You advise Doxa's internal recruiter on where to publish",
+    "You may only use the channels of this CATALOG",
+)
+
+
+class UnsafeInstruction(ValueError):
+    """Direct prompt-injection attempt detected in a posting regeneration instruction."""
 
 
 def structured_llm(schema, temperature: float) -> Runnable:
@@ -62,22 +83,46 @@ class DraftResult:
     tokens: int
     dropped_ids: list = field(default_factory=list)   # lines the model invented (unknown id) -> removed
     restored_ids: list = field(default_factory=list)  # must-haves the model left out -> put back
+    warnings: list = field(default_factory=list)      # security / guardrail warnings
 
 
 def draft_posting(request: JobRequest, terms: Optional[Terms] = None,
                   previous: Optional[JobPosting] = None, instruction: str = "") -> DraftResult:
+    clean_instruction = strip_invisible(instruction).strip()
+    if clean_instruction:
+        inst_signals = detect_injection_signals(clean_instruction)
+        if inst_signals:
+            lang = detect_lang(clean_instruction) or detect_lang(request.title) or "fr"
+            raise UnsafeInstruction(direct_refusal("posting", lang))
+
+    warnings: list[str] = []
+    req_json = request.model_dump_json(indent=2, exclude={"open_questions"})
+    req_signals = detect_injection_signals(req_json)
+    if req_signals:
+        warnings.append(format_warning("request", req_signals))
+
+    prev_json = previous.model_dump_json(indent=2, exclude={"full_text", "company"}) if previous else "(none: first draft)"
+    if previous:
+        prev_signals = detect_injection_signals(prev_json)
+        if prev_signals:
+            warnings.append(format_warning("previous_draft", prev_signals))
+
     terms = terms or Terms()
     chain = llm.structured_chain(DRAFT_PROMPT, structured_llm(PostingDraftOutput, 0.4))
     result = chain.invoke({
-        "request": request.model_dump_json(indent=2, exclude={"open_questions"}),
-        "previous": previous.model_dump_json(indent=2, exclude={"full_text", "company"}) if previous else "(none: first draft)",
-        "instruction": instruction.strip() or "(none)",
+        "request": wrap_untrusted("approved_request", req_json),
+        "previous": wrap_untrusted("previous_draft", prev_json),
+        "instruction": wrap_untrusted("recruiter_instruction", clean_instruction or "(none)"),
     })
     out: PostingDraftOutput = result["parsed"]
+    summary, s_warn = scrub_prompt_leak(out.summary, out.language, _DRAFT_PROMPT_MARKERS)
+    how_to_apply, h_warn = scrub_prompt_leak(out.how_to_apply, out.language, _DRAFT_PROMPT_MARKERS)
+    warnings.extend(s_warn)
+    warnings.extend(h_warn)
     posting, dropped, restored = assemble_posting(
-        request, terms, out.language, out.title, out.summary, out.responsibilities, out.requirement_lines, out.how_to_apply,
+        request, terms, out.language, out.title, summary, out.responsibilities, out.requirement_lines, how_to_apply,
     )
-    return DraftResult(posting, missing_posting(posting, request), tokens_used(result.get("raw")), dropped, restored)
+    return DraftResult(posting, missing_posting(posting, request), tokens_used(result.get("raw")), dropped, restored, warnings)
 
 
 # =============================== channels (step 4) ===============================
@@ -198,16 +243,36 @@ def request_facts(request: JobRequest) -> str:
 
 def plan_channels(posting: JobPosting, request: JobRequest, forced: Optional[list] = None) -> ChannelPlan:
     forced = [c for c in (forced or []) if c in CHANNELS_BY_ID]
+    facts = request_facts(request)
+    lines = requirement_lines_text(posting)
+    warnings: list[str] = []
+    for source, text in (("request_facts", facts), ("posting", posting.full_text)):
+        signals = detect_injection_signals(text)
+        if signals:
+            warnings.append(format_warning(source, signals))
+
     chain = llm.structured_chain(CHANNELS_PROMPT, structured_llm(ChannelsOutput, 0.5))
     result = chain.invoke({
-        "facts": request_facts(request),
-        "posting": posting.full_text,
-        "lines": requirement_lines_text(posting),
+        "facts": wrap_untrusted("request_facts", facts),
+        "posting": wrap_untrusted("posting", posting.full_text),
+        "lines": wrap_untrusted("requirement_lines", lines),
         "forced": ", ".join(forced) or "(none)",
     })
     out: ChannelsOutput = result["parsed"]
-    channels, warnings = _guard_channels(out, forced, posting)
-    return ChannelPlan(channels, out.strategy_note.strip(), warnings, tokens_used(result.get("raw")))
+    scrubbed_captions = []
+    for cap in out.captions:
+        hook, h_warn = scrub_prompt_leak(cap.hook, posting.language, _CHANNELS_PROMPT_MARKERS)
+        closing, c_warn = scrub_prompt_leak(cap.closing, posting.language, _CHANNELS_PROMPT_MARKERS)
+        warnings.extend(h_warn)
+        warnings.extend(c_warn)
+        scrubbed_captions.append(cap.model_copy(update={"hook": hook, "closing": closing}))
+    out = out.model_copy(update={"captions": scrubbed_captions})
+    strategy_note, n_warn = scrub_prompt_leak(out.strategy_note.strip(), posting.language, _CHANNELS_PROMPT_MARKERS)
+    warnings.extend(n_warn)
+
+    channels, guard_warnings = _guard_channels(out, forced, posting)
+    warnings.extend(guard_warnings)
+    return ChannelPlan(channels, strategy_note, warnings, tokens_used(result.get("raw")))
 
 
 _FIT_ORDER = {"high": 0, "medium": 1, "low": 2}

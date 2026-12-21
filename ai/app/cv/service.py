@@ -12,6 +12,7 @@ from langchain_core.runnables import Runnable
 
 from app import llm
 from app.llm import tokens_used
+from app.security import detect_injection_signals, format_warning, scrub_prompt_leak, wrap_untrusted
 
 from .prompt import MISSING_HINT, MISSING_PERIODS, MISSING_SECTIONS, PROFILE_SYSTEM, PROFILE_USER
 from .schema import (LISTS, CVProfile, CVRecord, add_durations, date_ranges_in, dated_items, detect_language,
@@ -21,6 +22,10 @@ from .text import pdf_to_text, redact, sections_in
 MAX_CHARS = 16000  # longest CV is ~10k chars; beyond this, cut (keeps the call fast and cheap)
 TIMEOUT = 180      # a long CV means a long answer
 COVERAGE = 0.7     # dated items in the profile / periods in the CV, below this we ask again once
+_PROMPT_MARKERS = (
+    "You read one candidate's CV and fill a structured profile",
+    "ONLY WHAT IS WRITTEN",
+)
 
 PROFILE_PROMPT = ChatPromptTemplate.from_messages([SystemMessage(content=PROFILE_SYSTEM), ("human", PROFILE_USER)])
 
@@ -60,13 +65,18 @@ def _size(profile: CVProfile) -> tuple:
 
 
 def build_record_from_text(cv_id: str, text: str, as_of: Optional[date] = None) -> CVRecord:
+    warnings: list[str] = []
+    raw_signals = detect_injection_signals(text)  # scan full raw text (header + beyond MAX_CHARS)
+    if raw_signals:
+        warnings.append(format_warning(f"CV {cv_id}", raw_signals))
+
     red = redact(text)
     if len(red.text) < 30:
         raise EmptyCV(f"{cv_id}: no extractable text (scanned PDF?)")
     chain = llm.structured_chain(PROFILE_PROMPT, structured_llm(CVProfile, 0.0))
 
     def attempt(hint=""):
-        result = chain.invoke({"cv": red.text[:MAX_CHARS], "hint": hint})
+        result = chain.invoke({"cv": wrap_untrusted("cv", red.text[:MAX_CHARS]), "hint": hint})
         profile, dropped = guard_profile(result["parsed"], red.text)
         return profile, dropped, tokens_used(result.get("raw"))
 
@@ -78,10 +88,26 @@ def build_record_from_text(cv_id: str, text: str, as_of: Optional[date] = None) 
         if _size(second[0]) > _size(profile):
             profile, dropped = second[0], second[1]
 
+    lang = detect_language(red.text)
+    headline, h_warn = scrub_prompt_leak(profile.headline, lang, _PROMPT_MARKERS)
+    warnings.extend(h_warn)
+    exps = []
+    for exp in profile.experiences:
+        s, w = scrub_prompt_leak(exp.summary, lang, _PROMPT_MARKERS)
+        warnings.extend(w)
+        exps.append(exp.model_copy(update={"summary": s}))
+    projs = []
+    for proj in profile.projects:
+        s, w = scrub_prompt_leak(proj.summary, lang, _PROMPT_MARKERS)
+        warnings.extend(w)
+        projs.append(proj.model_copy(update={"summary": s}))
+    profile = profile.model_copy(update={"headline": headline, "experiences": exps, "projects": projs})
+
     as_of = as_of or date.today()
     profile, months = add_durations(profile, as_of)
     profile = profile.model_copy(update={"domains": list(dict.fromkeys(d.strip().lower() for d in profile.domains if d.strip()))})
     return CVRecord(
-        cv_id=cv_id, as_of=as_of.isoformat(), language=detect_language(red.text), name=red.name, city=red.city,
-        profile=profile, experience_months=months, dropped=dropped, removed=red.removed, tokens=tokens,
+        cv_id=cv_id, as_of=as_of.isoformat(), language=lang, name=red.name, city=red.city,
+        profile=profile, experience_months=months, dropped=dropped, removed=red.removed,
+        warnings=list(dict.fromkeys(warnings)), tokens=tokens,
     )

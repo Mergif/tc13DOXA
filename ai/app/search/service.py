@@ -14,6 +14,14 @@ from pydantic import BaseModel, Field, model_validator
 
 from app import llm
 from app.llm import tokens_used
+from app.security import (
+    detect_injection_signals,
+    direct_refusal,
+    format_warning,
+    scrub_prompt_leak,
+    strip_invisible,
+    wrap_untrusted,
+)
 
 from .prompt import SEARCH_SYSTEM, SEARCH_USER
 
@@ -21,6 +29,10 @@ Match = Literal["yes", "partial", "no"]
 CHUNKS = 80          # chunks retrieved for the question
 CANDIDATES = 8       # CVs shown to the LLM
 ITEMS_PER_CV = 6     # their best items
+_PROMPT_MARKERS = (
+    "You help Doxa's recruiters search their candidates' CVs",
+    "Refer to candidates by their id",
+)
 
 
 def structured_llm(schema, temperature: float) -> Runnable:
@@ -84,20 +96,35 @@ def candidates_text(groups: list[tuple]) -> str:
 
 def answer_question(question: str, chunks: list[dict], language: str = "fr") -> SearchResult:
     """chunks: the output of store.search_chunks for this question."""
+    clean_q = strip_invisible(question).strip()
+    q_signals = detect_injection_signals(clean_q)
+    if q_signals:
+        return SearchResult(direct_refusal("search", language), [], 0, [format_warning("question", q_signals)])
+
     groups = group_by_cv(chunks)
     if not groups:
         empty = "Aucun CV ne correspond à cette recherche." if language == "fr" else "No CV matches this search."
         return SearchResult(empty, [], 0)
+
+    warnings: list[str] = []
+    for cv, _, cs in groups:
+        cv_text = "\n".join(f"{c.get('text', '')} {c.get('quote', '')}" for c in cs)
+        cv_signals = detect_injection_signals(cv_text)
+        if cv_signals:
+            warnings.append(format_warning(f"CV {cv}", cv_signals))
+
     lang = "French" if language == "fr" else "English"
     prompt = ChatPromptTemplate.from_messages([SystemMessage(content=SEARCH_SYSTEM.replace("{language}", lang)),
                                                ("human", SEARCH_USER)])
     chain = llm.structured_chain(prompt, structured_llm(SearchOutput, 0.0))
-    result = chain.invoke({"question": question, "candidates": candidates_text(groups)})
+    result = chain.invoke({
+        "question": wrap_untrusted("question", clean_q),
+        "candidates": wrap_untrusted("candidates", candidates_text(groups)),
+    })
     out: SearchOutput = result["parsed"]
 
     shown = {cv: (score, {c["item_id"]: c for c in cs}) for cv, score, cs in groups}
     judged = {}
-    warnings = []
     for m in out.candidates:
         if m.cv_id not in shown:
             warnings.append(f"model answered about an unknown candidate '{m.cv_id}' (ignored)")
@@ -115,7 +142,11 @@ def answer_question(question: str, chunks: list[dict], language: str = "fr") -> 
         match = m.match if evidence or m.match == "no" else "no"  # a match must be backed by an item we showed
         if match != m.match:
             warnings.append(f"{cv}: '{m.match}' without valid evidence (set to no)")
-        hits.append(Hit(cv, match, m.why.strip(), evidence, score))
+        why, w_warn = scrub_prompt_leak(m.why.strip(), language, _PROMPT_MARKERS)
+        warnings.extend(w_warn)
+        hits.append(Hit(cv, match, why, evidence, score))
     order = {"yes": 0, "partial": 1, "no": 2}
     hits.sort(key=lambda h: (order[h.match], -h.score))
-    return SearchResult(out.answer.strip(), hits, tokens_used(result.get("raw")), warnings)
+    answer, a_warn = scrub_prompt_leak(out.answer.strip(), language, _PROMPT_MARKERS)
+    warnings.extend(a_warn)
+    return SearchResult(answer, hits, tokens_used(result.get("raw")), list(dict.fromkeys(warnings)))

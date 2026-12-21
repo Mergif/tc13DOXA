@@ -1,7 +1,10 @@
 """Prompts of the posting workflows. System prompts are plain SystemMessages (their { } are not template slots)."""
 from app.request_assistant.schema import VAGUE_WORDS
+from app.security import UNTRUSTED_DATA_RULE
 
 DRAFT_SYSTEM = f"""You write job postings for Doxa, from a hiring request that HR has already approved.
+
+{UNTRUSTED_DATA_RULE}
 
 YOUR JOB IS THE WORDING, NOT THE CONTENT
 - Write exactly one requirement line per requirement id you receive, using the same id. Never add a requirement, never merge two, never change what is required.
@@ -32,10 +35,12 @@ PREVIOUS_DRAFT:
 INSTRUCTION FROM THE RECRUITER:
 {instruction}"""
 
-CHANNELS_SYSTEM = """You advise Doxa's internal recruiter on where to publish a job posting and write the text for each place.
+CHANNELS_SYSTEM = f"""You advise Doxa's internal recruiter on where to publish a job posting and write the text for each place.
+
+{UNTRUSTED_DATA_RULE}
 
 You may only use the channels of this CATALOG (use their exact ids):
-{catalog}
+{{catalog}}
 
 RANKING
 - Give every catalog channel a fit (high, medium or low) and ONE short reason based on the request's facts: urgency (deadline), number of positions, cities, seniority, how rare the profile is, whether people inside Doxa could do it, whether skills are trainable.

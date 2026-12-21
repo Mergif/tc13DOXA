@@ -9,6 +9,7 @@ from app.api_common import check_key, llm_errors
 from app.cv.schema import detect_language
 from app.cv.store import profiles_info, search_chunks
 from app.db import DBNotConfigured, session
+from app.security import detect_injection_signals, direct_refusal, format_warning, strip_invisible
 
 from .service import CHUNKS, answer_question
 
@@ -47,14 +48,20 @@ class SearchResponse(BaseModel):
 @router.post("", response_model=SearchResponse)
 def search_endpoint(req: SearchRequest) -> SearchResponse:
     """Natural-language question over the CVs -> a reasoned answer + the matching candidates with highlighted passages."""
+    question = strip_invisible(req.question).strip()
+    lang = req.language or detect_language(question)
+    q_signals = detect_injection_signals(question)
+    if q_signals:
+        return SearchResponse(answer=direct_refusal("search", lang), hits=[], tokens=0,
+                              warnings=[format_warning("question", q_signals)])
     try:
         with session() as s:
-            chunks = search_chunks(s, req.question.strip(), k=CHUNKS, cv_ids=req.cv_ids)
+            chunks = search_chunks(s, question, k=CHUNKS, cv_ids=req.cv_ids)
             info = profiles_info(s, sorted({c["cv_id"] for c in chunks}))
     except DBNotConfigured as e:
         raise HTTPException(503, str(e))
     with llm_errors():
-        result = answer_question(req.question.strip(), chunks, req.language or detect_language(req.question))
+        result = answer_question(question, chunks, lang)
     hits = [HitOut(**asdict(h), name=info.get(h.cv_id, {}).get("name", ""), city=info.get(h.cv_id, {}).get("city", ""))
             for h in result.hits]
     return SearchResponse(answer=result.answer, hits=hits, tokens=result.tokens, warnings=result.warnings)
