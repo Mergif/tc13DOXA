@@ -1,0 +1,54 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.core.config import settings
+from app.middleware.request_id import RequestIDMiddleware
+from app.middleware.logging import LoggingMiddleware
+from app.middleware.error_handling import global_exception_handler
+
+
+app = FastAPI(
+    title=settings.PROJECT_NAME,
+    debug=settings.DEBUG,
+)
+
+
+# Global error handling
+app.add_exception_handler(Exception, global_exception_handler)
+
+
+# CORS configuration
+origins = [
+    origin.strip()
+    for origin in settings.FRONTEND_ORIGINS.split(",")
+    if origin.strip()
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# Custom middleware
+app.add_middleware(LoggingMiddleware)
+app.add_middleware(RequestIDMiddleware)
+
+
+@app.get("/")
+def root():
+    return {
+        "message": "Welcome to Doxa API"
+    }
+
+@app.get("/test-error")
+def test_error():
+    raise RuntimeError("This is a test error")
+@app.get("/health")
+def health_check():
+    return {
+        "status": "healthy"
+    }
