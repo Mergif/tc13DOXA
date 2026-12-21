@@ -67,6 +67,6 @@ def test_save_replace_and_search(store):
 
 
 def test_keywords_ignore_small_words():
-    from app.cv.store import keywords
+    from app.cv.text import keywords
     assert keywords("Power BI dans une banque") == ["power", "bi", "banque"]
     assert keywords("C++ et Node.js pour le candidat") == ["c++", "node.js"]

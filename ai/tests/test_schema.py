@@ -90,3 +90,12 @@ def test_vague_words_match_whole_words_only():
         d = full_request()
         d.requirements[0].label = label
         assert not any("vague" in x for x in missing_fields(d)), label
+
+
+def test_reason_that_repeats_a_task_is_flagged():
+    d = full_request()
+    d.responsibilities = [Responsibility(id="r1", text="Maintenir l'application web interne et corriger les bugs")]
+    d.reason = "Maintien de l'application web interne - correction de bugs"
+    assert any("looks like a task" in m for m in missing_fields(d))
+    d.reason = "Un collègue part à la fin du mois"
+    assert not any("looks like a task" in m for m in missing_fields(d))

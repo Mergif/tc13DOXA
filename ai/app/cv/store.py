@@ -10,7 +10,7 @@ from app.db import CVChunk, CVProfileRow
 
 from .chunks import profile_chunks
 from .schema import CVRecord
-from .text import plain
+from .text import keywords, plain
 
 
 def save_record(s: Session, rec: CVRecord) -> int:
@@ -32,17 +32,7 @@ def counts(s: Session) -> tuple:
     return s.scalar(select(func.count()).select_from(CVProfileRow)), s.scalar(select(func.count()).select_from(CVChunk))
 
 
-STOPWORDS = set("""
-a au aux avec ce ces dans de des du en et la le les leur ou par pour qui que sur un une est sont ont a été
-the a an and of in on for with to at by from or is are was were who which that have has as
-candidat candidats candidate candidates profil profile cv experience experiences years ans annees knowledge connaissance connaissances worked travaille skills competences
-""".split())
 KEYWORD_BONUS = 0.08  # added to the similarity when ALL the question's keywords are in the chunk (pro rata otherwise)
-
-
-def keywords(question: str) -> list[str]:
-    words = re.findall(r"[a-z0-9+#.]+", plain(question))
-    return list(dict.fromkeys(w.strip(".") for w in words if len(w.strip(".")) >= 2 and w.strip(".") not in STOPWORDS))
 
 
 def search_chunks(s: Session, question: str, k: int = 20, cv_ids: Optional[list] = None,
@@ -79,3 +69,21 @@ def search_chunks(s: Session, question: str, k: int = 20, cv_ids: Optional[list]
         })
     hits.sort(key=lambda h: -h["score"])
     return hits[:k]
+
+
+def load_pool(s: Session, cv_ids: Optional[list] = None) -> list:
+    """Every chunk (with its vector) of the given CVs, or of every CV: the input of stage-1 screening."""
+    from app.screening.rank import PoolChunk  # avoid a circular import
+
+    stmt = select(CVChunk.cv_id, CVChunk.item_id, CVChunk.section, CVChunk.kind, CVChunk.months, CVChunk.text,
+                  CVChunk.quote, CVChunk.embedding)
+    if cv_ids is not None:
+        stmt = stmt.where(CVChunk.cv_id.in_(cv_ids))
+    return [PoolChunk(r.cv_id, r.item_id, r.section, r.kind, r.months, r.text, r.quote, list(r.embedding))
+            for r in s.execute(stmt)]
+
+
+def profiles_info(s: Session, cv_ids: list) -> dict:
+    """cv_id -> {name, city}: for the recruiter's screen only, never sent to the LLM."""
+    rows = s.execute(select(CVProfileRow.cv_id, CVProfileRow.name, CVProfileRow.city).where(CVProfileRow.cv_id.in_(cv_ids)))
+    return {r.cv_id: {"name": r.name, "city": r.city} for r in rows}

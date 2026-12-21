@@ -117,3 +117,21 @@ def redact(text: str) -> Redacted:
         if n:
             removed.append("name")
     return Redacted(body.strip(), name, city, removed)
+
+
+# ---------------- keywords (search + screening) ----------------
+
+STOPWORDS = set("""
+a au aux avec ce ces dans de des du en et la le les leur ou par pour qui que sur un une est sont ont a été
+the a an and of in on for with to at by from or is are was were who which that have has as
+candidat candidats candidate candidates profil profile cv experience experiences years ans annees knowledge connaissance connaissances worked travaille skills competences
+""".split())
+
+
+def keywords(question: str) -> list[str]:
+    words = re.findall(r"[a-z0-9+#.]+", plain(question))
+    return list(dict.fromkeys(w.strip(".") for w in words if len(w.strip(".")) >= 2 and w.strip(".") not in STOPWORDS))
+
+
+def has_word(word: str, text_plain: str) -> bool:
+    return re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", text_plain) is not None

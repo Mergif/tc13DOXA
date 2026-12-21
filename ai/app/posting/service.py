@@ -33,7 +33,7 @@ def structured_llm(schema, temperature: float) -> Runnable:
 
 # =============================== draft (step 3) ===============================
 
-class PostingDraftOutput(BaseModel):
+class PostingDraftOutput(llm.LLMOutput):
     """The wording of the job posting. Code adds company text, locations, terms and groups requirements."""
 
     language: Lang = Field(description="The language you wrote in: fr or en.")
@@ -82,13 +82,13 @@ def draft_posting(request: JobRequest, terms: Optional[Terms] = None,
 
 # =============================== channels (step 4) ===============================
 
-class ChannelFit(BaseModel):
+class ChannelFit(llm.LLMOutput):
     channel_id: str
     fit: Fit
     reason: str = Field(description="One short sentence based on the request's facts.")
 
 
-class Caption(BaseModel):
+class Caption(llm.LLMOutput):
     """Code writes the requirement bullets from the posting's own lines: the model cannot invent a requirement."""
 
     channel_id: str
@@ -97,7 +97,7 @@ class Caption(BaseModel):
     closing: str = Field(description="Short call to action. No skill or quality, no email or URL.")
 
 
-class ChannelsOutput(BaseModel):
+class ChannelsOutput(llm.LLMOutput):
     """Where to publish the posting, and the text for each recommended place."""
 
     ranking: list[ChannelFit] = Field(description="Every catalog channel, with fit and reason.")

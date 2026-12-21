@@ -12,6 +12,8 @@ from typing import ClassVar, Literal, Optional, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.llm import decode_json_string
+
 from .text import plain
 
 ExperienceKind = Literal["job", "internship", "freelance", "academic", "club", "volunteer", "other"]
@@ -70,11 +72,7 @@ class _Item(BaseModel):
             return data
         data = dict(data)
         for k, v in list(data.items()):
-            if isinstance(v, str) and v.strip()[:1] in ("[", "{"):
-                try:
-                    data[k] = json.loads(v)
-                except ValueError:
-                    pass
+            data[k] = decode_json_string(v)
         for alt, real in cls.ALIASES.items():
             if alt in data and not data.get(real):
                 data[real] = data.pop(alt)

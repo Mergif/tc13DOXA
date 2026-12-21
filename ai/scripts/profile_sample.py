@@ -2,6 +2,7 @@
 
     python -m scripts.profile_sample                      # 20 varied CVs from the default folder
     python -m scripts.profile_sample CV-0003 CV-0209      # specific CVs
+    python -m scripts.profile_sample --all                # every CV not done yet (resumable: re-run after a stop)
     set CV_DIR=D:\\path\\to\\cvs                            # other folder
 
 Writes one JSON per CV to data/profiles/ (gitignored: CVs are personal data) and prints a summary.
@@ -11,7 +12,7 @@ import os
 import random
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from app.cv.service import build_record
@@ -20,7 +21,7 @@ from app.cv.text import is_heading, pdf_to_text
 
 CV_DIR = Path(os.getenv("CV_DIR", r"D:\Dev_Projects\TC\CV-ATS-400-DZ"))
 OUT = Path(__file__).resolve().parent.parent / "data" / "profiles"
-PARALLEL = 5
+PARALLEL = int(os.getenv("PROFILE_PARALLEL", "6"))
 
 
 def varied_sample(n: int = 20) -> list:
@@ -52,10 +53,21 @@ def run_one(cv_id: str):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    ids = sys.argv[1:] or varied_sample()
-    print(f"{len(ids)} CVs -> {OUT}\n")
+    args = sys.argv[1:]
+    if args == ["--all"]:
+        ids = [f.stem for f in sorted(CV_DIR.glob("*.pdf")) if not (OUT / f"{f.stem}.json").exists()]
+    else:
+        ids = args or varied_sample()
+    print(f"{len(ids)} CVs -> {OUT}  ({PARALLEL} in parallel)\n", flush=True)
+    results, t0 = [], time.time()
     with ThreadPoolExecutor(PARALLEL) as pool:
-        results = list(pool.map(run_one, ids))
+        for i, fut in enumerate(as_completed([pool.submit(run_one, cv) for cv in ids]), 1):
+            cv_id, rec, err, sec = fut.result()
+            results.append((cv_id, rec, err, sec))
+            if len(ids) > 25:  # long run: one progress line per CV
+                status = f"FAILED {err[:80]}" if err else f"ok {rec.tokens} tok"
+                print(f"[{i}/{len(ids)} {time.time() - t0:.0f}s] {cv_id} {status}", flush=True)
+    results.sort(key=lambda r: r[0])
 
     print(f"{'cv':9} {'lg':2} {'exp':>3} {'prj':>3} {'edu':>3} {'trn':>3} {'skl':>3} {'lng':>3} {'drop':>4} {'tok':>6} {'sec':>4}  domains / exp months")
     total, fails = 0, 0

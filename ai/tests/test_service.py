@@ -113,3 +113,25 @@ def test_message_and_quick_replies_are_stripped(fake_llm):
     r = turn(JobRequest(), [], "hi")
     assert r.message == "Hello there" and r.quick_replies == ["Yes", "No"]
     assert r.history[-1].text == "Hello there"
+
+
+def test_question_while_nothing_is_missing_is_kept_open(fake_llm):
+    from tests.test_schema import full_request
+    from app.request_assistant.service import guard_open_question
+    ready = full_request()
+    asked = guard_open_question(ready, "Got it. But your best rep had 1 year. Which one is true?")
+    assert asked.open_questions == ["But your best rep had 1 year. Which one is true?"]
+    assert guard_open_question(ready, "The request is ready. Review it and press Submit.") == ready
+    not_ready = full_request()
+    not_ready.deadline = ""  # something is missing anyway: nothing to add
+    assert guard_open_question(not_ready, "When do you need them?").open_questions == []
+
+
+def test_reply_language_follows_the_manager(fake_llm):
+    from app.request_assistant.service import HistoryItem
+    fake = fake_llm([good_answer(), good_answer()])
+    turn(JobRequest(), [], "We need a versatile developer")
+    assert "REPLY_LANGUAGE: English" in fake.last_prompt.to_messages()[1].content
+    history = [HistoryItem(who="manager", text="Nous avons besoin d'un développeur"), HistoryItem(who="assistant", text="ok")]
+    turn(JobRequest(), history, "Alger")  # too short to tell: keeps the last clear language
+    assert "REPLY_LANGUAGE: French" in fake.last_prompt.to_messages()[1].content

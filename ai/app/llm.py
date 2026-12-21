@@ -3,6 +3,7 @@
 The organizers' gateway is OpenAI-compatible, so we use LangChain's "openai" provider with a custom base_url.
 Changing provider = changing .env (and maybe LLM_PROVIDER), never the feature code.
 """
+import json
 import os
 from typing import Optional
 
@@ -10,6 +11,7 @@ from dotenv import load_dotenv
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
+from pydantic import BaseModel, model_validator
 
 load_dotenv()
 
@@ -57,6 +59,32 @@ def tokens_used(message: Optional[BaseMessage]) -> int:
 
 
 # ---------- structured output chains (shared by every feature) ----------
+
+class LLMOutput(BaseModel):
+    """Base of every schema the model fills. Some models send a nested list/object as a JSON *string*
+    ('[{"cv_id": ...}]'): decode it instead of failing the whole call."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _decode_json_strings(cls, data):
+        if isinstance(data, dict):
+            data = dict(data)
+            for k, v in data.items():
+                data[k] = decode_json_string(v)
+        return data
+
+
+def decode_json_string(v):
+    """'[{...}]' -> list, '{...}' -> dict, and '{...}, {...}' (a list without its brackets) -> list. Else unchanged."""
+    if not isinstance(v, str) or v.strip()[:1] not in ("[", "{"):
+        return v
+    for candidate in (v, f"[{v}]"):
+        try:
+            return json.loads(candidate)
+        except ValueError:
+            continue
+    return v
+
 
 def structured_llm(schema, temperature: float = 0.3, timeout: int = 60):
     """Chat model forced to answer by calling a tool shaped like `schema` (a Pydantic class).

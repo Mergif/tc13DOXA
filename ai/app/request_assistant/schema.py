@@ -103,6 +103,18 @@ def _generic_reason(reason: str, label: str) -> bool:
     return len(r.split()) <= SHORT_REASON_WORDS and any(w in r for w in STOCK_WORDS)
 
 
+def _words(text: str) -> set:
+    return {w for w in re.findall(r"\w+", _norm(text).lower()) if len(w) >= 4}
+
+
+def _reason_is_a_task(reason: str, responsibilities: list) -> bool:
+    """The request's reason mostly repeats a responsibility: it says WHAT the person will do, not WHY hire now."""
+    rw = _words(reason)
+    if not rw:
+        return False
+    return any(len(rw & _words(r.text)) / len(rw) >= 0.6 for r in responsibilities)
+
+
 def missing_fields(d: JobRequest) -> list[str]:
     """What still prevents this request from being sent to HR. Empty list = ready."""
     m: list[str] = []
@@ -113,6 +125,9 @@ def missing_fields(d: JobRequest) -> list[str]:
         m.append(f"title is vague ('{d.title}'): make it a concrete job title")
     if not d.reason.strip():
         m.append("reason for hiring")
+    elif _reason_is_a_task(d.reason, d.responsibilities):
+        m.append(f"the reason for hiring looks like a task ('{d.reason}'): ask WHY the job is needed now "
+                 "(departure, growth, new contract...)")
     if not d.positions:
         m.append("number of positions and where")
     if not d.deadline.strip():

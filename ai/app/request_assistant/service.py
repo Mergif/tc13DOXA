@@ -4,6 +4,7 @@ Chain:  prompt template  ->  chat model forced to call the TurnOutput tool  ->  
 State lives in the draft (sent by the caller each turn), not in a long chat: the service is stateless.
 """
 import json
+import re
 from dataclasses import dataclass
 from typing import Literal, Optional
 
@@ -13,6 +14,7 @@ from langchain_core.runnables import Runnable
 from pydantic import BaseModel, Field
 
 from app import llm
+from app.lang import conversation_language
 from app.llm import tokens_used
 
 from .prompt import SYSTEM_PROMPT, USER_TEMPLATE
@@ -27,7 +29,7 @@ class HistoryItem(BaseModel):
     text: str
 
 
-class TurnOutput(BaseModel):
+class TurnOutput(llm.LLMOutput):
     """Your answer for this turn: the updated draft and what you say to the manager."""
 
     draft: JobRequest = Field(description="The complete updated draft, with every existing item.")
@@ -67,9 +69,14 @@ def build_chain() -> Runnable:
     return llm.structured_chain(PROMPT, structured_llm(), attempts=MAX_ATTEMPTS)
 
 
+LANGUAGE_NAMES = {"fr": "French", "en": "English"}
+
+
 def build_inputs(draft: JobRequest, history: list, manager_msg: str) -> dict:
     recent = history[-HISTORY_TURNS_KEPT:]
+    lang = conversation_language(manager_msg, [h.text for h in history if h.who == "manager"])
     return {
+        "language": LANGUAGE_NAMES[lang],
         "draft": draft.model_dump_json(indent=2),
         "missing": json.dumps(missing_fields(draft), ensure_ascii=False),
         "recent": "\n".join(f"{h.who}: {h.text}" for h in recent) or "(first message)",
@@ -112,11 +119,28 @@ def guard_draft(old: JobRequest, new: JobRequest, removed_ids: list) -> tuple:
     return fixed, restored
 
 
+_SENTENCE = re.compile(r"[^.!?\n]+[.!?]*")
+
+
+def guard_open_question(draft: JobRequest, message: str) -> JobRequest:
+    """The bot still asks something while code sees nothing missing (e.g. it raised a contradiction but did not
+    record it): record the question, so the request cannot be "ready" before the manager answers."""
+    if missing_fields(draft) or "?" not in message:
+        return draft
+    sentences = [x.strip() for x in _SENTENCE.findall(message) if x.strip()]
+    last_q = max((i for i, x in enumerate(sentences) if x.endswith("?")), default=None)
+    if last_q is None:
+        return draft
+    question = " ".join(sentences[max(0, last_q - 1): last_q + 1])  # the question + the sentence giving its context
+    return draft.model_copy(update={"open_questions": [*draft.open_questions, question]})
+
+
 def turn(draft: JobRequest, history: list, manager_msg: str) -> TurnResult:
     result = build_chain().invoke(build_inputs(draft, history, manager_msg))
     out: TurnOutput = result["parsed"]
 
     new_draft, restored = guard_draft(draft, out.draft, out.removed_ids)
+    new_draft = guard_open_question(new_draft, out.message)
     new_history = [
         *history,
         HistoryItem(who="manager", text=manager_msg),
