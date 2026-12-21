@@ -1,0 +1,79 @@
+# Render Blueprint (https://render.com/docs/blueprint-spec)
+# Render dashboard -> New -> Blueprint -> pick this repo. Variables with `sync: false`
+# are asked once in the dashboard: copy them from backend/.env (never commit them).
+#
+# Region: Ohio = same AWS region as the Neon database (us-east-2): lowest latency.
+
+services:
+  - type: web
+    name: doxa-backend
+    runtime: docker
+    plan: free                      # sleeps after 15 min idle; a running background AI job is then lost
+    region: ohio
+    branch: integration-back-ai     # change to the branch you deploy from
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - backend/**                # changes in ai/ or front/ do not redeploy the backend
+    envVars:
+      - key: DATABASE_URL           # Neon connection string (backend/.env)
+        sync: false
+      - key: SECRET_KEY             # signs login tokens; generated once by Render
+        generateValue: true
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "60"
+      - key: DEBUG
+        value: "false"
+      - key: FRONTEND_ORIGINS       # comma-separated, e.g. https://doxa-front.onrender.com,http://localhost:5173
+        sync: false
+      - key: AI_SERVICE_URL         # where the AI service runs, e.g. https://doxa-ai.onrender.com
+        sync: false
+      - key: AI_SERVICE_KEY         # same value as AI_SERVICE_KEY of the AI service
+        sync: false
+      - key: AI_SERVICE_TIMEOUT
+        value: "120"
+      # Candidate files: Neon Object Storage (backend/.env, filled by `neon env pull`)
+      - key: S3_BUCKET
+        value: uploads
+      - key: AWS_ENDPOINT_URL_S3
+        sync: false
+      - key: AWS_REGION
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      # Optional e-mail copy of notifications (leave SMTP_HOST empty to disable)
+      - key: SMTP_HOST
+        sync: false
+
+  # AI service: needs ~2 GB RAM (plan "standard" or above, paid). Uncomment when ready,
+  # then set the backend's AI_SERVICE_URL to its URL and the same AI_SERVICE_KEY on both.
+  # - type: web
+  #   name: doxa-ai
+  #   runtime: docker
+  #   plan: standard
+  #   region: ohio
+  #   branch: integration-back-ai
+  #   dockerContext: ./ai
+  #   dockerfilePath: ./ai/Dockerfile
+  #   healthCheckPath: /health
+  #   buildFilter:
+  #     paths:
+  #       - ai/**
+  #   envVars:
+  #     - key: LLM_API_KEY
+  #       sync: false
+  #     - key: LLM_MODEL
+  #       value: ai-grid/Qwen/Qwen4-35B-A3B
+  #     - key: LLM_BASE_URL
+  #       value: https://ai-gateway.etic-club.com/v1
+  #     - key: AI_SERVICE_KEY
+  #       sync: false
+  #     - key: AI_REQUIRE_KEY
+  #       value: "true"
+  #     - key: DATABASE_URL         # same Neon database, but with the postgresql+psycopg:// prefix
+  #       sync: false
