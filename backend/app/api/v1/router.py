@@ -1,10 +1,27 @@
 from fastapi import APIRouter
 
-from app.api.v1.auth import router as auth_router
-from app.api.v1.postings import router as postings_router
-from app.api.v1.recruitment import router as recruitment_router
+from app.api.v1 import (
+    applications,
+    auth,
+    candidates,
+    evaluations,
+    interviews,
+    notifications,
+    postings,
+    recruitment,
+    screening,
+)
 
 api_router = APIRouter()
-api_router.include_router(auth_router)
-api_router.include_router(recruitment_router)
-api_router.include_router(postings_router)
+for module in (
+    auth,
+    recruitment,
+    postings,
+    candidates,
+    applications,
+    screening,
+    interviews,
+    evaluations,
+    notifications,
+):
+    api_router.include_router(module.router)

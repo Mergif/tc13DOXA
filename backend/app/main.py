@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -14,6 +16,9 @@ from app.services.errors import ServiceError
 
 from app.api.v1.router import api_router
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+
+# Tables are created and changed only by Alembic migrations (never create_all at startup).
 app = FastAPI(
     title=settings.PROJECT_NAME,
     debug=settings.DEBUG,

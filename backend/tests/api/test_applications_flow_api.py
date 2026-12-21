@@ -1,0 +1,301 @@
+"""Steps 5-9 through HTTP (Khadidja's endpoints, adapted to the 13-table schema).
+
+Her two flow tests (application -> screening, interview -> final decision) rewritten for
+PostgreSQL and job_postings, plus the rules around them."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlmodel import select
+
+from app.core.config import settings
+from app.models import Application, Interview, JobPosting, Notification, RecruitmentRequest, User
+from app.models.enums import NotificationType
+from app.models.user import UserRole
+
+API = "/api/v1"
+PDF = b"%PDF-1.4 test cv"
+
+
+def at(hours: float) -> str:
+    return (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()
+
+
+@pytest.fixture(autouse=True)
+def uploads(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "UPLOAD_DIR", tmp_path)
+    return tmp_path
+
+
+@pytest.fixture()
+def posting(make):
+    return make.posting()  # PUBLISHED, deadline in 30 days, required documents: CV
+
+
+@pytest.fixture()
+def staff(as_, session, posting):
+    manager = session.get(User, session.get(RecruitmentRequest, posting.recruitment_request_id).requested_by)
+    return {
+        "recruiter": as_(UserRole.RECRUITER)[0],
+        "hrd": as_(UserRole.HR_DIRECTOR)[0],
+        "coordinator": as_(UserRole.INTERNAL_EVALUATOR)[0],
+        "manager": as_(UserRole.MANAGER, manager)[0],
+    }
+
+
+def new_candidate(client, as_):
+    headers, user = as_(UserRole.CANDIDATE)
+    r = client.post(f"{API}/candidates/me", json={"location": "Algiers", "skills": ["SQL"]}, headers=headers)
+    assert r.status_code == 201, r.text
+    return headers, user
+
+
+def upload(client, headers, name="cv.pdf", content=PDF, document_type="cv", url=f"{API}/candidates/me/documents"):
+    return client.post(url, headers=headers, files={"file": (name, content)}, data={"document_type": document_type})
+
+
+def apply(client, headers, posting):
+    assert upload(client, headers).status_code == 201
+    r = client.post(f"{API}/applications", json={"job_posting_id": str(posting.id)}, headers=headers)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def shortlisted(client, as_, posting, staff):
+    headers, user = new_candidate(client, as_)
+    app_id = apply(client, headers, posting)["id"]
+    rec = staff["recruiter"]
+    assert client.post(f"{API}/applications/{app_id}/reviews", headers=rec,
+                       json={"result": "shortlist", "score": 80}).status_code == 201
+    assert client.post(f"{API}/applications/{app_id}/shortlist", json={}, headers=rec).status_code == 200
+    return headers, user, app_id
+
+
+# --------------------------------------------------------------------------- #
+# Step 5-6 (Khadidja's test_full_flow)
+# --------------------------------------------------------------------------- #
+def test_application_and_screening_flow(client, as_, posting, staff, uploads):
+    headers, user = new_candidate(client, as_)
+    assert client.post(f"{API}/candidates/me", json={"location": "Oran"}, headers=headers).status_code == 409
+    assert client.patch(f"{API}/candidates/me", json={"headline": "Analyst"}, headers=headers).json()["headline"] == "Analyst"
+
+    # no CV yet
+    r = client.post(f"{API}/applications", json={"job_posting_id": str(posting.id)}, headers=headers)
+    assert r.status_code == 422 and "CV" in r.json()["detail"]
+    # files are checked by content and size; the stored name is not the user's
+    assert upload(client, headers, "cv.pdf", b"not a pdf").status_code == 422
+    assert upload(client, headers, "cv.exe", b"MZ").status_code == 422
+    assert upload(client, headers, content=b"%PDF-" + b"0" * settings.MAX_UPLOAD_BYTES).status_code == 422
+    doc = upload(client, headers, "../../etc/passwd.pdf").json()
+    assert doc["original_filename"] == "passwd.pdf" and len(list(uploads.rglob("*.pdf"))) == 1
+
+    app_id = client.post(f"{API}/applications", json={"job_posting_id": str(posting.id)}, headers=headers).json()["id"]
+    assert client.post(f"{API}/applications", json={"job_posting_id": str(posting.id)},
+                       headers=headers).status_code == 409
+    assert [a["id"] for a in client.get(f"{API}/applications/me", headers=headers).json()] == [app_id]
+    assert client.get(f"{API}/applications", headers=headers).status_code == 403
+
+    rec = staff["recruiter"]
+    detail = client.get(f"{API}/applications/{app_id}", headers=rec).json()
+    assert detail["status"] == "submitted" and detail["candidate"]["email"] == user.email
+    assert detail["missing_documents"] == []
+    assert client.get(f"{API}/applications/{app_id}/documents/{doc['id']}", headers=rec).content == PDF
+
+    # a decision needs a documented review first (spec step 6)
+    assert client.post(f"{API}/applications/{app_id}/shortlist", json={}, headers=rec).status_code == 409
+    r = client.post(f"{API}/applications/{app_id}/reviews", json={"result": "reject", "score": 40}, headers=rec)
+    assert r.status_code == 422  # a rejection needs reasons
+    assert client.post(f"{API}/applications/{app_id}/reviews", headers=rec,
+                       json={"result": "shortlist", "score": 82, "comments": "Strong SQL"}).status_code == 201
+    r = client.post(f"{API}/applications/{app_id}/shortlist", json={"comment": "Good fit"}, headers=rec)
+    assert r.status_code == 200 and r.json()["status"] == "shortlisted"
+    history = client.get(f"{API}/applications/{app_id}/history", headers=rec).json()
+    assert [h["to_status"] for h in history] == ["submitted", "under_review", "shortlisted"]
+
+
+def test_reject_notifies_candidate_and_is_final(client, as_, posting, staff, session):
+    headers, user = new_candidate(client, as_)
+    app_id = apply(client, headers, posting)["id"]
+    rec = staff["recruiter"]
+    assert client.post(f"{API}/applications/{app_id}/reject", json={"reason": "No"}, headers=rec).status_code == 422
+    r = client.post(f"{API}/applications/{app_id}/reject", json={"reason": "No SQL experience"}, headers=rec)
+    assert r.status_code == 200 and r.json()["status"] == "rejected"
+    assert client.post(f"{API}/applications/{app_id}/shortlist", json={}, headers=rec).status_code == 409
+    assert session.exec(select(Notification).where(Notification.recipient_id == user.id)).first() is not None
+
+
+def test_cannot_apply_to_a_closed_posting(client, as_, make):
+    headers, _ = new_candidate(client, as_)
+    closed = make.posting(status=make_status("CLOSED"))
+    upload(client, headers)
+    r = client.post(f"{API}/applications", json={"job_posting_id": str(closed.id)}, headers=headers)
+    assert r.status_code == 409
+
+
+def make_status(name):
+    from app.models.enums import JobPostingStatus
+    return JobPostingStatus[name]
+
+
+def test_who_sees_an_application(client, as_, posting, staff):
+    headers, _ = new_candidate(client, as_)
+    app_id = apply(client, headers, posting)["id"]
+    other_candidate, _ = new_candidate(client, as_)
+    other_manager, _ = as_(UserRole.MANAGER)
+    evaluator, _ = as_(UserRole.OPERATIONAL_EVALUATOR)
+    assert client.get(f"{API}/applications/me/{app_id}", headers=other_candidate).status_code == 404
+    assert client.get(f"{API}/applications/{app_id}", headers=staff["manager"]).status_code == 200
+    assert client.get(f"{API}/applications/{app_id}", headers=other_manager).status_code == 404
+    assert client.get(f"{API}/applications/{app_id}", headers=evaluator).status_code == 404  # not assigned
+    assert client.get(f"{API}/applications/{app_id}", headers=staff["coordinator"]).status_code == 404  # not shortlisted
+    assert [a["id"] for a in client.get(f"{API}/applications", headers=other_manager).json()] == []
+
+
+def test_supporting_documents_and_withdraw(client, as_, make):
+    posting = make.posting(required_document_types=["CV", "COVER_LETTER"])
+    headers, _ = new_candidate(client, as_)
+    app_id = apply(client, headers, posting)["id"]
+    rec, _ = as_(UserRole.RECRUITER)
+    assert client.get(f"{API}/applications/{app_id}", headers=rec).json()["missing_documents"] == ["cover_letter"]
+    url = f"{API}/applications/me/{app_id}/documents"
+    assert upload(client, headers, url=url, document_type="cv").status_code == 422
+    assert upload(client, headers, url=url, document_type="cover_letter").status_code == 201
+    assert client.get(f"{API}/applications/{app_id}", headers=rec).json()["missing_documents"] == []
+    r = client.post(f"{API}/applications/me/{app_id}/withdraw", headers=headers)
+    assert r.json()["status"] == "withdrawn"
+
+
+# --------------------------------------------------------------------------- #
+# Steps 7-9 (Khadidja's test_interview_evaluation_and_final_decision_flow)
+# --------------------------------------------------------------------------- #
+RUBRIC = {"criteria": [{"criterion": "SQL", "weight": 60}, {"criterion": "Communication", "weight": 40}]}
+
+
+def test_interview_evaluation_and_final_decision_flow(client, as_, posting, staff, session):
+    cand, cand_user, app_id = shortlisted(client, as_, posting, staff)
+    ev_headers, ev = as_(UserRole.OPERATIONAL_EVALUATOR)
+    other_ev_headers, _ = as_(UserRole.OPERATIONAL_EVALUATOR)
+    coord, rec, hrd, mgr = staff["coordinator"], staff["recruiter"], staff["hrd"], staff["manager"]
+
+    # the manager prepares the rubric (only them; weights add up to 100)
+    assert client.put(f"{API}/postings/{posting.id}/rubric", json=RUBRIC, headers=rec).status_code == 403
+    bad = {"criteria": [{"criterion": "SQL", "weight": 50}]}
+    assert client.put(f"{API}/postings/{posting.id}/rubric", json=bad, headers=mgr).status_code == 422
+    assert client.put(f"{API}/postings/{posting.id}/rubric", json=RUBRIC, headers=mgr).status_code == 200
+
+    # the internal evaluator schedules; the coordinator now sees the shortlisted application
+    assert [e["id"] for e in client.get(f"{API}/evaluators", headers=coord).json()].count(str(ev.id)) == 1
+    body = {"application_id": app_id, "interview_mode": "video", "meeting_link": "https://meet.example.com/x",
+            "starts_at": at(24), "ends_at": at(25), "evaluator_ids": [str(ev.id)]}
+    r = client.post(f"{API}/interviews", json=body, headers=coord)
+    assert r.status_code == 201, r.text
+    interview = r.json()
+    assert interview["skills_to_assess"] == ["SQL", "Communication"] and interview["evaluator_ids"] == [str(ev.id)]
+    assert client.get(f"{API}/applications/me/{app_id}", headers=cand).json()["status"] == "interview_scheduled"
+
+    # the same evaluator cannot be in two places (Khadidja's conflict check)
+    _, _, other_app = shortlisted(client, as_, posting, staff)
+    clash = {**body, "application_id": other_app, "starts_at": at(24.5), "ends_at": at(25.5)}
+    assert client.post(f"{API}/interviews", json=clash, headers=coord).status_code == 409
+
+    # the candidate confirms, or asks for another date
+    iid = interview["id"]
+    assert client.post(f"{API}/interviews/{iid}/confirm", headers=other_ev_headers).status_code == 404
+    assert client.post(f"{API}/interviews/{iid}/request-reschedule", json={"reason": "Exam that day"},
+                       headers=cand).json()["status"] == "reschedule_requested"
+    r = client.post(f"{API}/interviews/{iid}/reschedule", json={"starts_at": at(48), "ends_at": at(49)}, headers=coord)
+    assert r.json()["status"] == "scheduled"
+    assert client.post(f"{API}/interviews/{iid}/confirm", headers=cand).json()["status"] == "confirmed"
+    assert [i["id"] for i in client.get(f"{API}/interviews/me", headers=ev_headers).json()] == [iid]
+
+    # cannot complete before it starts; then the interview takes place
+    assert client.post(f"{API}/interviews/{iid}/complete", headers=coord).status_code == 409
+    row = session.get(Interview, iid)
+    row.scheduled_start, row.scheduled_end = datetime.now(timezone.utc) - timedelta(hours=2), \
+        datetime.now(timezone.utc) - timedelta(hours=1)
+    session.flush()
+    assert client.post(f"{API}/interviews/{iid}/complete", headers=coord).json()["status"] == "completed"
+
+    # evaluation against the rubric
+    form = {"interview_id": iid, "recommendation": "hire",
+            "criteria": [{"criterion": "SQL", "score": 5}, {"criterion": "Communication", "score": 3}]}
+    assert client.post(f"{API}/evaluations", json=form, headers=other_ev_headers).status_code == 403
+    assert client.post(f"{API}/evaluations", json={**form, "criteria": form["criteria"][:1]},
+                       headers=ev_headers).status_code == 422
+    r = client.post(f"{API}/evaluations", json=form, headers=ev_headers)
+    assert r.status_code == 200 and r.json()["overall_score"] == 84  # 5/5*60 + 3/5*40
+    assert client.post(f"{API}/evaluations", json=form, headers=ev_headers).status_code == 409
+    assert client.put(f"{API}/postings/{posting.id}/rubric", json=RUBRIC, headers=mgr).status_code == 409  # locked
+    assert client.get(f"{API}/applications/me/{app_id}", headers=cand).json()["status"] == "interview_completed"
+    summary = client.get(f"{API}/applications/{app_id}/evaluation-summary", headers=rec).json()
+    assert summary["evaluation_count"] == 1 and summary["average_score"] == 84
+
+    # step 8: the recruiter forwards; step 9: manager, then HR - both must agree
+    assert client.post(f"{API}/applications/{app_id}/decision", json={"decision": "select"},
+                       headers=hrd).status_code == 409  # not forwarded yet
+    r = client.post(f"{API}/applications/{app_id}/forward", json={"summary": "Best candidate, strong SQL."},
+                    headers=rec)
+    assert r.json()["status"] == "pending_decision"
+    assert client.post(f"{API}/applications/{app_id}/decision", json={"decision": "select"},
+                       headers=hrd).status_code == 409  # manager first
+    assert client.post(f"{API}/applications/{app_id}/manager-decision", json={"decision": "select"},
+                       headers=rec).status_code == 403
+    assert client.post(f"{API}/applications/{app_id}/manager-decision", json={"decision": "select", "comment": "Yes"},
+                       headers=mgr).status_code == 200
+    r = client.post(f"{API}/applications/{app_id}/decision", json={"decision": "reject"}, headers=hrd)
+    assert r.status_code == 409 and "both must agree" in r.json()["detail"]
+    r = client.post(f"{API}/applications/{app_id}/decision", json={"decision": "select", "comment": "Welcome"},
+                    headers=hrd)
+    assert r.status_code == 200 and r.json()["status"] == "accepted" and r.json()["decided_at"]
+
+    final = session.exec(select(Notification).where(Notification.recipient_id == cand_user.id,
+                                                    Notification.notification_type == NotificationType.FINAL_DECISION))
+    assert final.first() is not None
+    unread = client.get(f"{API}/notifications/me?unread_only=true", headers=cand).json()
+    assert client.post(f"{API}/notifications/{unread[0]['id']}/read", headers=cand).json()["read_at"]
+    assert client.post(f"{API}/notifications/{unread[0]['id']}/read", headers=hrd).status_code == 404
+
+
+def test_additional_evaluation_clears_manager_position(client, as_, posting, staff, session):
+    _, _, app_id = shortlisted(client, as_, posting, staff)
+    app = session.get(Application, app_id)
+    from app.models.enums import ApplicationStatus, HiringDecision
+    app.status, app.recruiter_summary = ApplicationStatus.PENDING_DECISION, "Summary"
+    app.manager_decision, app.manager_decision_by = HiringDecision.SELECT, session.get(JobPosting, posting.id).created_by
+    app.manager_decision_at = datetime.now(timezone.utc)
+    session.flush()
+    _, ev = as_(UserRole.OPERATIONAL_EVALUATOR)
+    body = {"application_id": app_id, "interview_mode": "phone", "interview_type": "role_play",
+            "starts_at": at(24), "ends_at": at(25), "evaluator_ids": [str(ev.id)]}
+    r = client.post(f"{API}/interviews", json=body, headers=staff["hrd"])
+    assert r.status_code == 201
+    session.refresh(app)
+    assert app.status == ApplicationStatus.INTERVIEW_SCHEDULED and app.manager_decision is None
+
+
+def test_cancelling_the_only_interview_returns_to_shortlist(client, as_, posting, staff):
+    cand, _, app_id = shortlisted(client, as_, posting, staff)
+    _, ev = as_(UserRole.OPERATIONAL_EVALUATOR)
+    body = {"application_id": app_id, "interview_mode": "in_person", "location": "Room 2",
+            "starts_at": at(24), "ends_at": at(25), "evaluator_ids": [str(ev.id)]}
+    iid = client.post(f"{API}/interviews", json=body, headers=staff["coordinator"]).json()["id"]
+    r = client.post(f"{API}/interviews/{iid}/cancel", json={"reason": "Evaluator ill"}, headers=staff["coordinator"])
+    assert r.json()["status"] == "cancelled"
+    assert client.get(f"{API}/applications/me/{app_id}", headers=cand).json()["status"] == "shortlisted"
+
+
+def test_interview_input_rules(client, as_, posting, staff):
+    _, _, app_id = shortlisted(client, as_, posting, staff)
+    hr_user = as_(UserRole.HR_DIRECTOR)[1]
+    base = {"application_id": app_id, "interview_mode": "video", "starts_at": at(24), "ends_at": at(25)}
+    coord = staff["coordinator"]
+    assert client.post(f"{API}/interviews", json={**base, "evaluator_ids": [str(hr_user.id)],
+                       "meeting_link": "https://x.example"}, headers=coord).status_code == 422  # not an evaluator
+    _, ev = as_(UserRole.OPERATIONAL_EVALUATOR)
+    assert client.post(f"{API}/interviews", json={**base, "evaluator_ids": [str(ev.id)]},
+                       headers=coord).status_code == 422  # video without link
+    past = {**base, "starts_at": at(-2), "ends_at": at(-1), "meeting_link": "https://x.example",
+            "evaluator_ids": [str(ev.id)]}
+    assert client.post(f"{API}/interviews", json=past, headers=coord).status_code == 422
+    candidate_headers, _ = as_(UserRole.CANDIDATE)
+    assert client.post(f"{API}/interviews", json=past, headers=candidate_headers).status_code == 403
