@@ -35,7 +35,8 @@ Future features get their own folder + router: `app/rag/`, `app/assistant/`, `ap
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-copy .env.example .env          (then open .env and replace put-your-key-here with your key)
+if (!(Test-Path .env)) { copy .env.example .env }    (only creates .env if missing: never erases your key)
+(then open .env and replace put-your-key-here with your key)
 ```
 
 ## How to test, in this order

@@ -130,12 +130,12 @@ def turn(draft: JobRequest, history: list, manager_msg: str) -> TurnResult:
     new_history = [
         *history,
         HistoryItem(who="manager", text=manager_msg),
-        HistoryItem(who="assistant", text=out.message),
+        HistoryItem(who="assistant", text=out.message.strip()),
     ]
     return TurnResult(
         draft=new_draft,
-        message=out.message,
-        quick_replies=[str(x) for x in out.quick_replies][:4],
+        message=out.message.strip(),
+        quick_replies=[str(x).strip() for x in out.quick_replies if str(x).strip()][:4],
         missing=missing_fields(new_draft),
         history=new_history,
         tokens=tokens_used(result.get("raw")),

@@ -103,3 +103,13 @@ def test_turn_applies_guard(fake_llm):
     fake_llm([TurnOutput(draft=JobRequest(title="Account Manager"), message="ok")])
     r = turn(old, [], "fine")
     assert len(r.draft.requirements) == 2 and set(r.restored_ids) == {"q1", "q2", "r1", "r2"}
+
+
+def test_message_and_quick_replies_are_stripped(fake_llm):
+    answer = good_answer()
+    answer.message = "\n  Hello there  \n"
+    answer.quick_replies = [" Yes ", "", "No"]
+    fake_llm([answer])
+    r = turn(JobRequest(), [], "hi")
+    assert r.message == "Hello there" and r.quick_replies == ["Yes", "No"]
+    assert r.history[-1].text == "Hello there"

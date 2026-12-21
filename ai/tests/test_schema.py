@@ -57,3 +57,36 @@ def test_requirement_without_reason_is_flagged():
     d = full_request()
     d.requirements[0].reason = ""
     assert any("no real reason" in x for x in missing_fields(d))
+
+
+def test_generic_reasons_are_flagged():
+    for reason in ["Manager specified this requirement", "Required.", "Demandé par le manager", "Fluent French and English"]:
+        d = full_request()
+        d.requirements[0].reason = reason  # the last one just repeats the label
+        assert any("no real reason" in x for x in missing_fields(d)), reason
+
+
+def test_real_reasons_pass():
+    d = full_request()
+    d.requirements[0].reason = "Required for client calls in English"
+    assert missing_fields(d) == []
+
+
+def test_open_questions_block_ready():
+    d = full_request()
+    d.open_questions = ["3 years of experience vs best hire had 1 year"]
+    assert any("resolve open question" in x for x in missing_fields(d))
+
+
+def test_new_vague_words_are_flagged():
+    for label in ["Comfortable with CRM tools", "Être à l’aise avec Excel", "Notions de SQL", "Solid CRM knowledge"]:
+        d = full_request()
+        d.requirements[0].label = label
+        assert any("vague" in x for x in missing_fields(d)), label
+
+
+def test_vague_words_match_whole_words_only():
+    for label in ["SOLID principles", "Bases de données SQL", "Strongly typed languages (TypeScript)"]:
+        d = full_request()
+        d.requirements[0].label = label
+        assert not any("vague" in x for x in missing_fields(d)), label
