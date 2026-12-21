@@ -1,7 +1,7 @@
 """CV ingestion, step 1: PDF -> structured profile (one LLM call per CV, done once, + 1 retry if invalid).
 
 build_record():  PDF bytes -> CVRecord  (text, redaction, LLM profile, quote guard, durations)
-Storage + embeddings come next (pgvector); for now the caller keeps the record.
+Storage + embeddings: app/cv/store.py (index_record), called by the HTTP endpoint right after this.
 """
 from datetime import date
 from typing import Optional

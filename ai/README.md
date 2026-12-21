@@ -35,7 +35,8 @@ tc13DOXA/
     │   │   ├── service.py      build_record(): 1 call (+1 if the profile visibly misses entries)
     │   │   ├── chunks.py       profile -> one chunk per item (job / training / skill...), pure code
     │   │   ├── store.py        save profile + chunks (embedded) in the db, search_chunks()
-    │   │   └── router.py       POST /v1/cvs/profile  (multipart: file + cv_id)
+    │   │   └── router.py       POST /v1/cvs/profile  (multipart: file + cv_id [+ as_of]) -> profile SAVED + indexed
+│   │                       DELETE /v1/cvs/{cv_id} -> removed from the index
     │   ├── screening/          step 6, part 2: pre-screening of the applicants of a posting
     │   │   ├── rank.py         stage 1, free: score per requirement x evidence weight (the table to tune)
     │   │   ├── prompt.py       stage-2 judge prompt
@@ -71,7 +72,7 @@ if (!(Test-Path .env)) { copy .env.example .env }    (only creates .env if missi
 
 ## How to test, in this order
 
-1. **Free tests (no key needed)** -> `pytest -q` expected: `85 passed, 4 deselected`
+1. **Free tests (no key needed)** -> `pytest -q` expected: `158 passed, 5 deselected`
    **One real call** (uses ~2k tokens) -> `pytest -m live -s` prints the bot's first answer
 2. **Start the server** -> `uvicorn app.main:app --reload --port 8001`
    - open http://localhost:8001/
@@ -144,3 +145,12 @@ async def request_assistant_turn(payload: dict) -> dict:
 
 Backend route (e.g. `POST /api/v1/recruitment/assistant/turn`): check the user is a manager, forward to the AI,
 return the result. If the AI is down -> return a clear error so the UI falls back to the manual form.
+
+## CV ingestion (what the backend calls)
+
+`POST /v1/cvs/profile` (multipart: `file` = the PDF, `cv_id` = the backend's document id, max 64 chars,
+optional `as_of` = date received, YYYY-MM-DD) builds the profile AND saves it with its embedded chunks in the
+`ai` schema, so `/v1/screening/run` and `/v1/search` see it immediately. Same `cv_id` again = replaced.
+Answers 503 *before* any LLM call when `DATABASE_URL` is not set (no tokens spent on a profile we could not keep).
+`DELETE /v1/cvs/{cv_id}` removes a CV from the index (204, idempotent).
+The `ai` schema, its tables and the `vector` extension are created at startup when `DATABASE_URL` is set.

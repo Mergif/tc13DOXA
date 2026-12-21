@@ -5,7 +5,7 @@ from typing import Optional
 from sqlalchemy import delete, func, literal_column, select
 from sqlalchemy.orm import Session
 
-from app import embeddings
+from app import db, embeddings
 from app.db import CVChunk, CVProfileRow
 
 from .chunks import profile_chunks
@@ -26,6 +26,27 @@ def save_record(s: Session, rec: CVRecord) -> int:
     s.add_all(CVChunk(cv_id=rec.cv_id, item_id=c.item_id, section=c.section, kind=c.kind, months=c.months,
                       text=c.text, quote=c.quote, embedding=v) for c, v in zip(chunks, vectors))
     return len(chunks)
+
+
+def delete_record(s: Session, cv_id: str) -> bool:
+    """Remove one CV (its chunks go with it: ON DELETE CASCADE). Returns False if it was not indexed."""
+    return s.execute(delete(CVProfileRow).where(CVProfileRow.cv_id == cv_id)).rowcount > 0
+
+
+def index_record(rec: CVRecord) -> int:
+    """Save one record in its own transaction (what the HTTP endpoint uses). Returns the number of chunks."""
+    with db.session() as s:
+        n = save_record(s, rec)
+        s.commit()
+    return n
+
+
+def unindex(cv_id: str) -> bool:
+    """Delete one CV in its own transaction (what the HTTP endpoint uses)."""
+    with db.session() as s:
+        found = delete_record(s, cv_id)
+        s.commit()
+    return found
 
 
 def counts(s: Session) -> tuple:

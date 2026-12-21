@@ -8,7 +8,7 @@ import pytest
 
 from app import db, embeddings
 from app.cv.schema import CVRecord, add_durations
-from app.cv.store import save_record, search_chunks
+from app.cv.store import delete_record, save_record, search_chunks
 from tests.test_cv import profile
 
 pytestmark = pytest.mark.db
@@ -70,3 +70,15 @@ def test_keywords_ignore_small_words():
     from app.cv.text import keywords
     assert keywords("Power BI dans une banque") == ["power", "bi", "banque"]
     assert keywords("C++ et Node.js pour le candidat") == ["c++", "node.js"]
+
+
+def test_delete_record_removes_profile_and_chunks(store):
+    p, _ = add_durations(profile(), date(2026, 1, 1))
+    with db.session() as s:
+        save_record(s, CVRecord(cv_id="test-cv-1", profile=p))
+        s.commit()
+        assert delete_record(s, "test-cv-1") is True
+        s.commit()
+        assert s.get(db.CVProfileRow, "test-cv-1") is None
+        assert s.query(db.CVChunk).filter(db.CVChunk.cv_id == "test-cv-1").count() == 0
+        assert delete_record(s, "test-cv-1") is False

@@ -180,18 +180,67 @@ def _blank_pdf() -> bytes:
     return buf.getvalue()
 
 
-def test_profile_endpoint(monkeypatch):
+FAKE_DB = "postgresql+psycopg://user:pw@db.invalid/doxa"  # never connected to: storage is patched
+
+
+def test_profile_endpoint_saves_the_record(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", FAKE_DB)
     rec = CVRecord(cv_id="cv-1", profile=profile())
-    monkeypatch.setattr(cv_router, "build_record", lambda cv_id, data: rec)
+    calls = {}
+
+    def fake_build(cv_id, data, as_of):
+        calls["as_of"] = as_of
+        return rec
+
+    def fake_index(record):
+        calls["saved"] = record.cv_id
+        return 7
+
+    monkeypatch.setattr(cv_router, "build_record", fake_build)
+    monkeypatch.setattr(cv_router.store, "index_record", fake_index)
+    r = client.post("/v1/cvs/profile", data={"cv_id": "cv-1", "as_of": "2026-03-01"},
+                    files={"file": ("cv.pdf", _blank_pdf(), "application/pdf")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["cv_id"] == "cv-1" and body["indexed_chunks"] == 7
+    assert calls == {"as_of": date(2026, 3, 1), "saved": "cv-1"}
+
+
+def test_profile_endpoint_without_database_spends_no_tokens(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    called = []
+    monkeypatch.setattr(cv_router, "build_record", lambda *a: called.append(1))
     r = client.post("/v1/cvs/profile", data={"cv_id": "cv-1"}, files={"file": ("cv.pdf", _blank_pdf(), "application/pdf")})
-    assert r.status_code == 200 and r.json()["cv_id"] == "cv-1"
+    assert r.status_code == 503 and "DATABASE_URL" in r.json()["detail"]
+    assert called == []
 
 
-def test_profile_endpoint_rejects_bad_files():
+def test_profile_endpoint_rejects_bad_files(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", FAKE_DB)
     r = client.post("/v1/cvs/profile", data={"cv_id": "x"}, files={"file": ("cv.txt", b"hello", "text/plain")})
     assert r.status_code == 422
     r = client.post("/v1/cvs/profile", data={"cv_id": "x"}, files={"file": ("cv.pdf", _blank_pdf(), "application/pdf")})
     assert r.status_code == 422 and "no extractable text" in r.json()["detail"]
+    r = client.post("/v1/cvs/profile", data={"cv_id": "x" * 65}, files={"file": ("cv.pdf", _blank_pdf(), "application/pdf")})
+    assert r.status_code == 422  # longer than ai.cv_profile.cv_id
+
+
+def test_profile_endpoint_rejects_oversized_pdf(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", FAKE_DB)
+    big = b"%PDF" + b"0" * cv_router.MAX_BYTES
+    r = client.post("/v1/cvs/profile", data={"cv_id": "x"}, files={"file": ("cv.pdf", big, "application/pdf")})
+    assert r.status_code == 413
+
+
+def test_delete_endpoint(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", FAKE_DB)
+    deleted = []
+    monkeypatch.setattr(cv_router.store, "unindex", lambda cv_id: deleted.append(cv_id) or False)
+    assert client.delete("/v1/cvs/cv-1").status_code == 204
+    assert client.delete("/v1/cvs/cv-1").status_code == 204  # idempotent
+    assert deleted == ["cv-1", "cv-1"]
+    monkeypatch.delenv("DATABASE_URL")
+    assert client.delete("/v1/cvs/cv-1").status_code == 503
 
 
 def test_incomplete_profile_is_asked_again(fake_llm):
