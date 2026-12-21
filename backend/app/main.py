@@ -7,11 +7,13 @@ from app.middleware.logging import LoggingMiddleware
 from app.middleware.error_handling import global_exception_handler
 
 from app.api.v1.auth import router as auth_router
+from app.api.v1.candidates import router as candidates_router
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     debug=settings.DEBUG,
 )
+app.include_router(candidates_router, prefix=settings.API_V1_PREFIX)
 app.include_router(auth_router, prefix=settings.API_V1_PREFIX)
 
 

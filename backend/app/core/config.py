@@ -13,12 +13,11 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     DATABASE_URL: str
     FRONTEND_ORIGINS: str = "http://localhost:5173"
-
+    UPLOAD_DIR: Path = Path(__file__).resolve().parents[2] / "private_uploads"
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         env_file_encoding="utf-8",
         extra="ignore",
     )
-
 
 settings = Settings()

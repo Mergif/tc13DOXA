@@ -6,7 +6,7 @@ from logging.config import fileConfig
 
 from alembic import context
 from sqlmodel import SQLModel
-
+import app.models.condidate
 from app.core.config import settings
 from app.database.session import engine
 import app.models.user  # Enregistre User dans SQLModel.metadata.
@@ -15,7 +15,7 @@ config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
-
+import app.models.candidate_document
 target_metadata = SQLModel.metadata
 
 
