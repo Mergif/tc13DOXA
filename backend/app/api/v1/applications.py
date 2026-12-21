@@ -4,7 +4,7 @@ Adapted from Khadidja's version to job_postings and the 13-table schema."""
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
@@ -33,6 +33,8 @@ from app.services.applications import (
     store_upload,
     visible_filter,
 )
+from app.services import ai_jobs
+from app.services.ai_jobs import JobRunnerDep
 from app.services.errors import Conflict, Forbidden, NotFound, Unprocessable
 from app.services.notifications import notify, users_with_role
 
@@ -51,7 +53,8 @@ def _own(session, user: User, application_id: UUID) -> Application:
 
 
 @router.post("", response_model=ApplicationRead, status_code=status.HTTP_201_CREATED)
-def submit(data: ApplicationCreate, session: SessionDep, user: Applicant):
+def submit(data: ApplicationCreate, session: SessionDep, user: Applicant, background: BackgroundTasks,
+           runner: JobRunnerDep):
     candidate = profile_of(session, user)
     posting = session.get(JobPosting, data.job_posting_id)
     if posting is None:
@@ -87,6 +90,8 @@ def submit(data: ApplicationCreate, session: SessionDep, user: Applicant):
            f"{user.full_name} applied.", application_id=application.id)
     session.commit()
     session.refresh(application)
+    # Q14: the AI service profiles and indexes the CV after the answer (screening and search need it).
+    background.add_task(ai_jobs.index_cv_after_apply, runner, application.id)
     return application
 
 

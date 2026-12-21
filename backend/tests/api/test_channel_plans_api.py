@@ -119,12 +119,14 @@ def test_forced_channels_are_sent_and_selected(client, recruiter, request_ready,
 
 
 def test_asking_again_keeps_previous_plans(client, recruiter, request_ready, ai):
-    posting, version = approved(client, recruiter, request_ready.id)
+    posting, version = approved(client, recruiter, request_ready.id)  # the approval made an automatic plan
+    automatic = client.get(f"{API}/{posting['id']}/versions/{version['id']}/channel-plans", headers=recruiter).json()
     first = new_plan(client, recruiter, posting, version)
     ai.channels = {**CHANNELS_OK, "strategy_note": "Autre approche"}
     second = new_plan(client, recruiter, posting, version)
     plans = client.get(f"{API}/{posting['id']}/versions/{version['id']}/channel-plans", headers=recruiter).json()
-    assert {p["id"] for p in plans} == {first["id"], second["id"]}
+    assert len(automatic) == 1
+    assert {p["id"] for p in plans} == {automatic[0]["id"], first["id"], second["id"]}
     again = client.get(f"{API}/{posting['id']}/channel-plans/{first['id']}", headers=recruiter).json()
     assert again["strategy_note"] == "LinkedIn d'abord"
 
@@ -144,8 +146,11 @@ def test_plan_needs_current_version(client, recruiter, request_ready, ai):
 
 
 def test_ai_failure_saves_no_plan(client, recruiter, request_ready, ai):
-    posting, version = approved(client, recruiter, request_ready.id)
+    posting, version = with_version(client, recruiter, request_ready.id)
     ai.error = AIServiceError(502, "The AI provider failed: quota exceeded")
+    # the approval itself succeeds; its automatic plan fails quietly (notification, no plan)
+    r = client.post(f"{API}/{posting['id']}/versions/{version['id']}/approve", json={}, headers=recruiter)
+    assert r.status_code == 200
     r = client.post(f"{API}/{posting['id']}/versions/{version['id']}/channel-plans", json={}, headers=recruiter)
     assert r.status_code == 502 and "quota" in r.json()["detail"]
     ai.error = None

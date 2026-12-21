@@ -2,13 +2,19 @@ from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from sqlmodel import select
+
+from app.integrations.ai_client import AIClient, get_ai_client
+from app.services import ai_jobs, request_assistant
+from app.services.ai_jobs import JobRunnerDep
 
 from app.core.dependencies import CurrentUser, SessionDep, require_permission
 from app.models.recruitment import RecruitmentRequest, RecruitmentRequestStatus
 from app.models.user import Permission, User, UserRole
 from app.schemas.recruitment import (
+    AssistantMessage,
+    AssistantSubmit,
     RecruitmentRequestCreate,
     RecruitmentRequestDecision,
     RecruitmentRequestRead,
@@ -34,6 +40,8 @@ def _get_request_or_404(session: SessionDep, request_id: UUID) -> RecruitmentReq
 
 
 def _can_view_request(user: User, request: RecruitmentRequest) -> bool:
+    if request.status == RecruitmentRequestStatus.DRAFT:  # a draft is private to its author
+        return request.requested_by == user.id
     if user.can(Permission.JOB_REQUEST_VIEW_ALL):
         return True
     return user.can(Permission.JOB_REQUEST_VIEW_OWN) and request.requested_by == user.id
@@ -118,7 +126,9 @@ def create_request(
 @router.get("/requests", response_model=list[RecruitmentRequestRead])
 def list_requests(session: SessionDep, user: CurrentUser) -> list[RecruitmentRequest]:
     if user.can(Permission.JOB_REQUEST_VIEW_ALL):
-        statement = select(RecruitmentRequest)
+        statement = select(RecruitmentRequest).where(
+            (RecruitmentRequest.status != RecruitmentRequestStatus.DRAFT) | (RecruitmentRequest.requested_by == user.id)
+        )
     elif user.can(Permission.JOB_REQUEST_VIEW_OWN):
         statement = select(RecruitmentRequest).where(RecruitmentRequest.requested_by == user.id)
     else:
@@ -141,8 +151,13 @@ def approve_request(
     payload: RecruitmentRequestDecision,
     session: SessionDep,
     user: DecisionPermissionUser,
+    background: BackgroundTasks,
+    runner: JobRunnerDep,
 ) -> RecruitmentRequest:
-    return _decide(session, request_id, user, RecruitmentRequestStatus.APPROVED, payload)
+    request = _decide(session, request_id, user, RecruitmentRequestStatus.APPROVED, payload)
+    # Q4: the posting and its first AI draft are prepared after the answer (HR does not wait).
+    background.add_task(ai_jobs.draft_posting_after_approval, runner, request.id, user.id)
+    return request
 
 
 @router.post("/requests/{request_id}/reject", response_model=RecruitmentRequestRead)
@@ -163,3 +178,36 @@ def request_clarification(
     user: DecisionPermissionUser,
 ) -> RecruitmentRequest:
     return _decide(session, request_id, user, RecruitmentRequestStatus.NEEDS_CLARIFICATION, payload)
+
+
+# --------------------------------------------------------------------------- #
+# Writing a request with the AI request assistant (DRAFT -> submit -> PENDING)
+# --------------------------------------------------------------------------- #
+AIDep = Annotated[AIClient, Depends(get_ai_client)]
+
+
+@router.post("/requests/assistant", response_model=RecruitmentRequestRead, status_code=status.HTTP_201_CREATED)
+def start_with_assistant(payload: AssistantMessage, session: SessionDep, user: CreatePermissionUser,
+                         ai: AIDep) -> RecruitmentRequest:
+    """New draft request + the assistant's first answer (``assistant.last_reply``)."""
+    return request_assistant.start(session, ai, user, payload.message)
+
+
+@router.post("/requests/{request_id}/assistant", response_model=RecruitmentRequestRead)
+def assistant_turn(request_id: UUID, payload: AssistantMessage, session: SessionDep, user: CreatePermissionUser,
+                   ai: AIDep) -> RecruitmentRequest:
+    """One more message (a draft, or a request HR returned for clarification)."""
+    return request_assistant.turn(session, ai, user, request_id, payload.message)
+
+
+@router.post("/requests/{request_id}/submit", response_model=RecruitmentRequestRead)
+def submit_request(request_id: UUID, payload: AssistantSubmit, session: SessionDep,
+                   user: CreatePermissionUser) -> RecruitmentRequest:
+    """Send the draft to HR once the assistant says it is complete (also resubmits after clarification)."""
+    return request_assistant.submit(session, user, request_id, payload.reason, payload.department)
+
+
+@router.delete("/requests/{request_id}", status_code=status.HTTP_204_NO_CONTENT)
+def discard_draft(request_id: UUID, session: SessionDep, user: CreatePermissionUser) -> Response:
+    request_assistant.discard(session, user, request_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

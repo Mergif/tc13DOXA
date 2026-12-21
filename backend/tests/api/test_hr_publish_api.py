@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
+from app.integrations.ai_schemas import Terms
 from app.models import JobPosting, Notification, RecruitmentRequest
 from app.models.enums import NotificationType
 from app.models.user import UserRole
@@ -204,20 +205,23 @@ def test_full_journey_from_request_to_closed_posting(client, as_, ai, session, m
         "title": "Analyste de données", "description": "Besoin", "reason": "activity_increase",
         "responsibilities": "Reporting", "required_skills": [{"name": "SQL"}], "department": "Finance",
         "number_of_positions": 1, "job_request": JOB_REQUEST_JSON}).json()
+    # HR's approval creates the posting and its first AI draft in the background (empty terms: not ready)
+    ai.draft = {**ai.draft, "missing": ["terms: start_date is missing"], "ready": False}
     assert client.post(f"/api/v1/recruitment/requests/{request['id']}/approve", json={}, headers=hrd_h).status_code == 200
 
-    # Step 3: posting, AI draft (not ready), regenerate (ready), approve
-    posting = client.post(API, json={"recruitment_request_id": request["id"]}, headers=recruiter_h).json()
-    ai.draft = {**ai.draft, "missing": ["terms: start_date is missing"], "ready": False}
-    v1 = client.post(f"{API}/{posting['id']}/draft", json={"terms": {**TERMS, "start_date": ""}}, headers=recruiter_h).json()
+    # Step 3: automatic draft (not ready), regenerate with the terms (ready), approve
+    listed = client.get(API, params={"recruitment_request_id": request["id"]}, headers=recruiter_h).json()
+    posting = listed[0]
+    v1 = client.get(f"{API}/{posting['id']}", headers=recruiter_h).json()["current_version"]
+    assert v1["version_no"] == 1 and v1["ready"] is False and v1["terms"]["salary_range"] == ""
     assert client.post(f"{API}/{posting['id']}/versions/{v1['id']}/approve", json={}, headers=recruiter_h).status_code == 409
     ai.draft = {**ai.draft, "missing": [], "ready": True}
     v2 = client.post(f"{API}/{posting['id']}/regenerate", headers=recruiter_h,
                      json={"instruction": "Ajouter la date", "terms": TERMS}).json()
     assert client.post(f"{API}/{posting['id']}/versions/{v2['id']}/approve", json={}, headers=recruiter_h).status_code == 200
 
-    # Step 4: channel plan, caption edited, approved, submitted
-    plan = new_plan(client, recruiter_h, posting, v2)
+    # Step 4: the approval asked the AI for a channel plan in the background; caption edited, approved, submitted
+    plan = client.get(f"{API}/{posting['id']}/versions/{v2['id']}/channel-plans", headers=recruiter_h).json()[0]
     client.patch(plan_url(posting, plan), headers=recruiter_h,
                  json={"channels": [{"channel_id": "linkedin", "final_caption": "Rejoignez-nous !"}]})
     assert client.post(plan_url(posting, plan, "approve"), json={}, headers=recruiter_h).status_code == 200
@@ -247,4 +251,6 @@ def test_full_journey_from_request_to_closed_posting(client, as_, ai, session, m
         Notification.recruitment_request_id == request["id"]).order_by(Notification.created_at)).all()]
     assert NotificationType.POSTING_SUBMITTED in kinds and NotificationType.POSTING_REVIEWED in kinds
     assert NotificationType.POSTING_PUBLISHED in kinds
+    assert NotificationType.AI_TASK_COMPLETED in kinds  # draft ready + channel plan ready
     assert [c[0] for c in ai.calls] == ["draft", "draft", "channels", "channels"]
+    assert ai.calls[0][1]["terms"] == Terms()  # the automatic draft never invents terms

@@ -35,7 +35,14 @@ from app.integrations.ai_schemas import (
     DraftResponse,
     JobRequest,
     PostingContent,
+    ScreenRequest,
+    ScreenResponse,
+    SearchRequest,
+    SearchResponse,
     Terms,
+    TurnRequest,
+    TurnResponse,
+    CVProfileResponse,
 )
 
 logger = logging.getLogger("doxa.ai")
@@ -104,15 +111,41 @@ class AIClient:
         """GET /v1/posting/channels/catalog: the channels the AI can choose from (no LLM, free)."""
         return self._call("GET", "/v1/posting/channels/catalog", list[CatalogChannel])
 
+    def assistant_turn(self, draft: dict, history: list, message: str) -> TurnResponse:
+        """POST /v1/request-assistant/turn: one chat turn (stateless: we send the draft and history)."""
+        body = TurnRequest(draft=draft, history=history, message=message)
+        return self._call("POST", "/v1/request-assistant/turn", TurnResponse, body)
+
+    def profile_cv(self, cv_id: str, pdf: bytes, as_of: str | None = None) -> CVProfileResponse:
+        """POST /v1/cvs/profile: the AI service builds the CV profile and indexes it for screening/search."""
+        data = {"cv_id": cv_id, **({"as_of": as_of} if as_of else {})}
+        return self._call("POST", "/v1/cvs/profile", CVProfileResponse,
+                          files={"file": ("cv.pdf", pdf, "application/pdf")}, data=data)
+
+    def unindex_cv(self, cv_id: str) -> None:
+        """DELETE /v1/cvs/{cv_id}: remove a CV from the AI index (idempotent)."""
+        self._call("DELETE", f"/v1/cvs/{cv_id}", None)
+
+    def screen(self, request: JobRequest, cv_ids: list[str], top_n: int = 30, language: str = "fr") -> ScreenResponse:
+        """POST /v1/screening/run: rank the applicants' CVs; the LLM judges the top N with cited evidence."""
+        body = ScreenRequest(request=request, cv_ids=cv_ids, top_n=top_n, language=language)
+        return self._call("POST", "/v1/screening/run", ScreenResponse, body)
+
+    def search(self, question: str, cv_ids: list[str], language: str | None = None) -> SearchResponse:
+        """POST /v1/search: natural-language question over the given CVs only."""
+        return self._call("POST", "/v1/search", SearchResponse, SearchRequest(question=question, cv_ids=cv_ids,
+                                                                              language=language))
+
     # ------------------------------------------------------------------ plumbing
-    def _call(self, method: str, path: str, response_type: Any, body: BaseModel | None = None) -> Any:
+    def _call(self, method: str, path: str, response_type: Any, body: BaseModel | None = None,
+              *, files: dict | None = None, data: dict | None = None) -> Any:
         if not self.base_url:
             raise AIServiceError(503, "The AI service is not configured (AI_SERVICE_URL is empty)")
         headers = {"X-AI-Key": self.api_key} if self.api_key else {}
         payload = body.model_dump(mode="json") if body is not None else None
         try:
             with httpx.Client(base_url=self.base_url, timeout=self.timeout, transport=self.transport) as client:
-                response = client.request(method, path, json=payload, headers=headers)
+                response = client.request(method, path, json=payload, headers=headers, files=files, data=data)
         except httpx.TimeoutException:
             logger.warning("AI service timeout on %s %s", method, path)
             raise AIServiceError(504, f"The AI service did not answer within {self.timeout.read:.0f} seconds") from None
@@ -122,6 +155,8 @@ class AIClient:
 
         if response.status_code >= 400:
             raise self._map_error(method, path, response)
+        if response_type is None:
+            return None
         try:
             return TypeAdapter(response_type).validate_json(response.content)
         except ValidationError as exc:

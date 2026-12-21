@@ -186,6 +186,8 @@ def store_upload(session: Session, candidate: CandidateProfile, file: UploadFile
         raise Unprocessable("The file is empty")
     if extension not in FILE_TYPES or not content.startswith(FILE_TYPES[extension][0]):
         raise Unprocessable("Only PDF or DOCX files are accepted")
+    if document_type == DocumentType.CV and extension != ".pdf":
+        raise Unprocessable("A CV must be a PDF (the AI screening reads PDF CVs only)")
     key = f"candidates/{candidate.id}/{uuid.uuid4().hex}{extension}"
     mime = FILE_TYPES[extension][1]
     object_storage.put(key, content, mime)

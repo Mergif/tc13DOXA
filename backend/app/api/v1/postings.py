@@ -4,11 +4,13 @@ app/services/postings.py; this module only maps HTTP to service calls."""
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
 from app.core.dependencies import CurrentUser, SessionDep, require_permission
 from app.integrations.ai_client import AIClient, get_ai_client
 from app.integrations.ai_schemas import CatalogChannel
+from app.services import ai_jobs
+from app.services.ai_jobs import JobRunnerDep
 from app.models.enums import JobPostingStatus, ReviewDecision
 from app.models.job import ChannelPlan, JobPosting, JobPostingVersion
 from app.models.user import Permission, User
@@ -163,9 +165,14 @@ def read_version(posting_id: UUID, version_id: UUID, session: SessionDep, user: 
 # Recruiter decision on a version
 # --------------------------------------------------------------------------- #
 @router.post("/{posting_id}/versions/{version_id}/approve", response_model=VersionRead, responses=STATE_ERRORS)
-def approve_version(posting_id: UUID, version_id: UUID, payload: DecisionCreate, session: SessionDep, user: RecruiterUser):
-    """Approve the current version. Refused (409) if the AI service said it is not ready."""
-    return channels_service.decide_version(session, user, posting_id, version_id, ReviewDecision.APPROVED, payload.comment)
+def approve_version(posting_id: UUID, version_id: UUID, payload: DecisionCreate, session: SessionDep, user: RecruiterUser,
+                    background: BackgroundTasks, runner: JobRunnerDep):
+    """Approve the current version. Refused (409) if the AI service said it is not ready.
+    The AI channel plan for it is then prepared in the background (Q6)."""
+    version = channels_service.decide_version(session, user, posting_id, version_id, ReviewDecision.APPROVED,
+                                              payload.comment)
+    background.add_task(ai_jobs.channel_plan_after_version_approval, runner, posting_id, version_id, user.id)
+    return version
 
 
 @router.post("/{posting_id}/versions/{version_id}/refuse", response_model=VersionRead, responses=STATE_ERRORS)

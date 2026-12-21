@@ -230,3 +230,56 @@ def test_api_returns_mapped_status_and_detail():
     response = TestClient(app).get("/boom")
     assert response.status_code == 504
     assert response.json() == {"detail": "The AI service did not answer within 120 seconds", "ai_service_status": None}
+
+
+# --------------------------------------------------------------------------- #
+# Request assistant, CVs, screening, search
+# --------------------------------------------------------------------------- #
+TURN_OK = {"draft": {"title": "Data analyst"}, "message": "Combien de postes ?", "quick_replies": ["1", "2"],
+           "missing": ["number of positions and where"], "ready": False,
+           "history": [{"who": "manager", "text": "Un data analyst"}, {"who": "assistant", "text": "Combien de postes ?"}],
+           "tokens": 900, "warnings": []}
+
+
+def test_assistant_turn_sends_draft_history_and_message():
+    fake = FakeAI(body=TURN_OK)
+    result = fake.client().assistant_turn({}, [], "Un data analyst")
+    assert fake.requests[0].url.path == "/v1/request-assistant/turn"
+    assert fake.sent == {"draft": {}, "history": [], "message": "Un data analyst"}
+    assert result.draft["title"] == "Data analyst" and not result.ready and len(result.history) == 2
+
+
+def test_assistant_turn_with_inconsistent_ready_is_rejected():
+    fake = FakeAI(body={**TURN_OK, "ready": True})
+    raises(502, lambda: fake.client().assistant_turn({}, [], "x"), "invalid response")
+
+
+def test_profile_cv_is_multipart_with_cv_id_and_date():
+    fake = FakeAI(body={"cv_id": "doc-1", "language": "fr", "indexed_chunks": 12, "tokens": 3000,
+                        "profile": {"headline": "ignored by the backend"}})
+    result = fake.client().profile_cv("doc-1", b"%PDF-1.4 data", "2026-12-01")
+    request = fake.requests[0]
+    assert request.url.path == "/v1/cvs/profile" and request.headers["X-AI-Key"] == "secret"
+    assert request.headers["content-type"].startswith("multipart/form-data")
+    body = request.content
+    assert b'name="cv_id"' in body and b"doc-1" in body and b"2026-12-01" in body and b"%PDF-1.4 data" in body
+    assert result.indexed_chunks == 12
+
+
+def test_unindex_cv_accepts_empty_204():
+    fake = FakeAI(status=204)
+    assert fake.client().unindex_cv("doc-1") is None
+    assert (fake.requests[0].method, fake.requests[0].url.path) == ("DELETE", "/v1/cvs/doc-1")
+
+
+def test_screen_and_search_send_only_given_cv_ids():
+    fake = FakeAI(body={"candidates": [{"cv_id": "a", "rank": 1, "score": 0.8, "judged": True,
+                                        "suggestion": "shortlist", "reason": "SQL ok", "verdicts": []}],
+                        "pool_size": 1, "judged": 1, "tokens": 500})
+    result = fake.client().screen(JOB_REQUEST, ["a"], top_n=1, language="fr")
+    assert fake.sent["cv_ids"] == ["a"] and fake.sent["top_n"] == 1
+    assert result.candidates[0].suggestion == "shortlist"
+    fake = FakeAI(body={"answer": "A", "hits": [{"cv_id": "a", "match": "yes", "why": "w", "evidence": [],
+                                                 "score": 0.7}], "tokens": 10, "warnings": []})
+    fake.client().search("Power BI en banque", ["a", "b"])
+    assert fake.requests[0].url.path == "/v1/search" and fake.sent["cv_ids"] == ["a", "b"]

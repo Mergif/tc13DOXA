@@ -2,11 +2,12 @@
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import CheckConstraint, Column, ForeignKeyConstraint, Index, SmallInteger, Text, UniqueConstraint, text
 from sqlmodel import Field, SQLModel
 
-from app.models.base import created_at_field, enum_field, optional_datetime_field, pg_enum, updated_at_field, uuid_pk
+from app.models.base import created_at_field, enum_field, jsonb_field, optional_datetime_field, pg_enum, updated_at_field, uuid_pk
 from app.models.enums import ApplicationStatus, HiringDecision, ScreeningResult
 
 
@@ -30,6 +31,8 @@ class Application(SQLModel, table=True):
             name="fk_applications_cv_owned",
         ),
         CheckConstraint("(decided_by IS NULL) = (decided_at IS NULL)", name="ck_applications_decision_pair"),
+        CheckConstraint("ai_screening IS NULL OR jsonb_typeof(ai_screening) = 'object'",
+                        name="ck_applications_ai_screening"),
         CheckConstraint(
             "(manager_decision IS NULL) = (manager_decision_by IS NULL) "
             "AND (manager_decision_by IS NULL) = (manager_decision_at IS NULL)",
@@ -69,6 +72,8 @@ class Application(SQLModel, table=True):
     decided_by: uuid.UUID | None = Field(default=None, foreign_key="users.id", nullable=True)
     decided_at: datetime | None = optional_datetime_field()
     decision_comment: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    # AI suggestions only (never a decision): {"cv": CV indexing state, "screening": last AI screening}.
+    ai_screening: dict[str, Any] | None = jsonb_field(nullable=True)
     updated_at: datetime = updated_at_field()
 
 

@@ -87,7 +87,8 @@ def test_submit_sends_version_and_plan_to_hr(client, recruiter, request_ready, m
     assert detail["current_version"]["id"] == version["id"]
 
     notes = session.exec(select(Notification).where(
-        Notification.recruitment_request_id == request_ready.id)).all()
+        Notification.recruitment_request_id == request_ready.id,
+        Notification.notification_type != NotificationType.AI_TASK_COMPLETED)).all()  # automatic channel plan
     recipients = {n.recipient_id for n in notes}
     assert hrd.id in recipients and inactive_hrd.id not in recipients
     assert all(n.notification_type == NotificationType.POSTING_SUBMITTED for n in notes)

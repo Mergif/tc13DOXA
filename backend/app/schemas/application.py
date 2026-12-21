@@ -32,6 +32,7 @@ class ApplicationRead(BaseModel):
 
 class ApplicationStaffRead(ApplicationRead):
     recruiter_summary: str | None
+    ai_screening: dict | None = None  # AI suggestions only (never shown to the candidate)
     manager_decision: HiringDecision | None
     manager_decision_by: UUID | None
     manager_decision_at: datetime | None

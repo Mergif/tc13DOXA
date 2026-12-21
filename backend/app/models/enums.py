@@ -147,3 +147,5 @@ class NotificationType(str, Enum):  # notificationtype
     APPLICATIONS_FORWARDED_TO_HR = "applications_forwarded_to_hr"
     MANAGER_DECISION_RECORDED = "manager_decision_recorded"
     FINAL_DECISION = "final_decision"
+    AI_TASK_COMPLETED = "ai_task_completed"  # a background AI job (posting draft, channels, screening) finished
+    AI_TASK_FAILED = "ai_task_failed"        # ... or failed: the user retries by hand

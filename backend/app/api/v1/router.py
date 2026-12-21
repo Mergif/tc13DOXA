@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1 import (
+    ai,
     applications,
     auth,
     candidates,
@@ -23,5 +24,6 @@ for module in (
     interviews,
     evaluations,
     notifications,
+    ai,
 ):
     api_router.include_router(module.router)

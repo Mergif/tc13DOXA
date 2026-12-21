@@ -148,6 +148,7 @@ class DraftResponse(_Contract):
     dropped_ids: list[str] = Field(default_factory=list)
     restored_ids: list[str] = Field(default_factory=list)
     tokens: int = Field(ge=0)
+    warnings: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _consistent(self) -> "DraftResponse":
@@ -213,3 +214,118 @@ class CatalogChannel(_Contract):
     best_for: str
     caption_style: str
     max_chars: int = Field(gt=0)
+
+
+# --------------------------------------------------------------------------- #
+# Request assistant: /v1/request-assistant/turn (ai/app/request_assistant/router.py)
+# The draft is kept as a plain dict while the manager chats (it may be half
+# filled); it is validated strictly with JobRequest on submit.
+# --------------------------------------------------------------------------- #
+class HistoryItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    who: Literal["manager", "assistant"]
+    text: str = Field(max_length=2000)
+
+
+class TurnRequest(BaseModel):
+    draft: dict = Field(default_factory=dict)
+    history: list[HistoryItem] = Field(default_factory=list, max_length=60)
+    message: str = Field(min_length=1, max_length=2000)
+
+
+class TurnResponse(_Contract):
+    draft: dict
+    message: str
+    quick_replies: list[str] = Field(default_factory=list)
+    missing: list[str]
+    ready: bool
+    history: list[HistoryItem]
+    tokens: int = Field(ge=0)
+    warnings: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "TurnResponse":
+        if self.ready != (not self.missing):
+            raise ValueError("ready must be true exactly when missing is empty")
+        return self
+
+
+# --------------------------------------------------------------------------- #
+# CVs, screening, search (ai/app/cv, ai/app/screening, ai/app/search)
+# cv_id = candidate_documents.id (as a string).
+# --------------------------------------------------------------------------- #
+class CVProfileResponse(_Contract):
+    """Only what the backend keeps; the full profile stays in the AI service's `ai` schema."""
+
+    cv_id: str
+    language: str = ""
+    indexed_chunks: int = Field(ge=0)
+    dropped: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    tokens: int = Field(default=0, ge=0)
+
+
+class ScreenRequest(BaseModel):
+    request: JobRequest
+    cv_ids: list[str]
+    top_n: int = Field(30, ge=0, le=100)
+    judge_cv_ids: list[str] | None = None
+    language: Language = "fr"
+
+
+class Evidence(_Contract):
+    item_id: str
+    text: str
+    quote: str
+
+
+class Verdict(_Contract):
+    requirement_id: str
+    label: str
+    level: str
+    verdict: str
+    note: str = ""
+    evidence: list[Evidence] = Field(default_factory=list)
+
+
+class ScreenedCandidate(_Contract):
+    cv_id: str
+    city_match: bool = False
+    rank: int
+    score: float
+    judged: bool
+    suggestion: Literal["shortlist", "to_review", "not_a_fit"] | None = None
+    reason: str = ""
+    summary: str = ""
+    verdicts: list[Verdict] = Field(default_factory=list)
+    best_evidence: dict = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ScreenResponse(_Contract):
+    candidates: list[ScreenedCandidate]
+    pool_size: int = Field(ge=0)
+    judged: int = Field(ge=0)
+    tokens: int = Field(ge=0)
+
+
+class SearchRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=500)
+    cv_ids: list[str]  # always explicit: what this user may see
+    language: Language | None = None
+
+
+class SearchHit(_Contract):
+    cv_id: str
+    match: str
+    why: str
+    evidence: list[Evidence] = Field(default_factory=list)
+    score: float
+
+
+class SearchResponse(_Contract):
+    answer: str
+    hits: list[SearchHit]
+    tokens: int = Field(ge=0)
+    warnings: list[str] = Field(default_factory=list)

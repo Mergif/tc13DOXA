@@ -60,17 +60,20 @@ class RecruitmentRequestCreate(BaseModel):
 
 
 class RecruitmentRequestRead(BaseModel):
+    """A DRAFT (written with the AI assistant) may have empty classic fields and a partial job_request."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     title: str
-    description: str
-    reason: RequestReason
-    responsibilities: str
+    description: str | None
+    reason: RequestReason | None
+    responsibilities: str | None
     required_skills: list[RequiredSkill]
-    department: str
-    number_of_positions: int
-    job_request: JobRequest | None
+    department: str | None
+    number_of_positions: int | None
+    job_request: dict | None
+    assistant: dict | None = None
     requested_by: UUID
     status: RecruitmentRequestStatus
     hr_comment: str | None
@@ -94,3 +97,26 @@ class RecruitmentRequestDecision(BaseModel):
             return None
         value = value.strip()
         return value or None
+
+
+class AssistantMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1, max_length=2000, examples=["I need a data analyst for the Oran branch"])
+
+    @field_validator("message")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+
+class AssistantSubmit(BaseModel):
+    """What the chat does not ask: the reason category, and the department if the profile has none."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: RequestReason = Field(examples=[RequestReason.NEW_POSITION])
+    department: str | None = Field(default=None, max_length=100)
