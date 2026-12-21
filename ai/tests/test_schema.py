@@ -1,0 +1,59 @@
+"""Rules of completeness (pure code, free)."""
+from app.request_assistant.schema import JobRequest, Position, Requirement, Responsibility, missing_fields
+
+
+def full_request() -> JobRequest:
+    return JobRequest(
+        title="Account Manager",
+        reason="Two new contracts in the west",
+        positions=[Position(city="Oran", count=2), Position(city="Tlemcen", count=1)],
+        deadline="Before next quarter",
+        responsibilities=[Responsibility(id="r1", text="Manage client accounts")],
+        requirements=[
+            Requirement(id="q1", label="Fluent French and English", category="language",
+                        level="MUST_HAVE", reason="Clients speak both"),
+            Requirement(id="q2", label="CRM tools", category="tool", level="TEACHABLE",
+                        reason="Learned quickly", learn_time="a few weeks"),
+        ],
+        learnable_discussed=True,
+    )
+
+
+def test_empty_draft_is_missing_everything():
+    m = missing_fields(JobRequest())
+    assert "title" in m and "deadline / desired start" in m
+    assert any("MUST_HAVE" in x for x in m)
+
+
+def test_full_request_is_ready():
+    assert missing_fields(full_request()) == []
+
+
+def test_vague_label_is_flagged():
+    d = full_request()
+    d.requirements[0].label = "Dynamic and versatile profile"
+    assert any("vague" in x for x in missing_fields(d))
+
+
+def test_vague_title_is_flagged():
+    d = full_request()
+    d.title = "Versatile developer"
+    assert any("title is vague" in x for x in missing_fields(d))
+
+
+def test_teachable_needs_learn_time():
+    d = full_request()
+    d.requirements[1].learn_time = None
+    assert any("learn_time" in x for x in missing_fields(d))
+
+
+def test_must_ask_about_learnable_skills():
+    d = full_request()
+    d.learnable_discussed = False
+    assert any("learned after hiring" in x for x in missing_fields(d))
+
+
+def test_requirement_without_reason_is_flagged():
+    d = full_request()
+    d.requirements[0].reason = ""
+    assert any("no real reason" in x for x in missing_fields(d))
