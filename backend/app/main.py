@@ -6,13 +6,13 @@ from app.middleware.request_id import RequestIDMiddleware
 from app.middleware.logging import LoggingMiddleware
 from app.middleware.error_handling import global_exception_handler
 
-from app.api.v1.auth import router as auth_router
+from app.api.v1.router import api_router
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     debug=settings.DEBUG,
 )
-app.include_router(auth_router, prefix=settings.API_V1_PREFIX)
+app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
 
 # Global error handling

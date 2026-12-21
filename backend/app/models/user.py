@@ -1,6 +1,6 @@
 """User model, roles and permissions.
 
-The six roles are implemented in this file:
+The six roles of the specification are implemented in this file:
     UserRole          the six roles (stored in the ``users.role`` column)
     Permission        every action the system can allow or refuse
     ROLE_PERMISSIONS  which role gets which permissions
@@ -15,15 +15,18 @@ Naming convention for scope:
     *_own       -> only records the user created or is the subject of
 
 ``_assigned`` and ``_own`` permissions must ALSO be checked against the record
-itself. That needs an assignment model, which does not exist yet.
+itself. For evaluators the assignment is their row in ``evaluations``; for a
+manager it is ``recruitment_requests.requested_by``.
 """
 
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
 
-from sqlalchemy import DateTime
+from sqlalchemy import CheckConstraint, DateTime, func, text
 from sqlmodel import Field, SQLModel
+
+import app.models.base  # noqa: F401  (sets the constraint naming convention first)
 
 
 def utcnow() -> datetime:
@@ -37,8 +40,8 @@ class UserRole(str, Enum):
     MANAGER = "manager"                              # Nassim
     RECRUITER = "recruiter"                          # Inès
     HR_DIRECTOR = "hr_director"                      # Samira
+    INTERNAL_EVALUATOR = "internal_evaluator"        # Evaluation Coordinator
     OPERATIONAL_EVALUATOR = "operational_evaluator"  # Mehdi
-    HR_EVALUATOR = "hr_evaluator"                    # HR interview, behavioural fit
     CANDIDATE = "candidate"                          # Sarah
 
 
@@ -81,9 +84,8 @@ class Permission(str, Enum):
 
 P = Permission
 
-# Both evaluator types share the same permissions: they differ by the grid
-# they fill in and the stage they intervene in, not by what the system lets
-# them do.
+# Operational evaluators (the spec's "external evaluators / operational
+# assessors") conduct interviews, tests and role-plays and fill in the form.
 _EVALUATOR = frozenset({
     P.APPLICATION_VIEW_ASSIGNED,
     P.INTERVIEW_VIEW_OWN,
@@ -120,8 +122,12 @@ ROLE_PERMISSIONS: dict[UserRole, frozenset[Permission]] = {
         P.AUDIT_VIEW,
         P.USER_MANAGE,
     }),
+    UserRole.INTERNAL_EVALUATOR: frozenset({
+        P.APPLICATION_VIEW_ASSIGNED,
+        P.INTERVIEW_SCHEDULE,
+        P.EVALUATION_VIEW_ASSIGNED,
+    }),
     UserRole.OPERATIONAL_EVALUATOR: _EVALUATOR,
-    UserRole.HR_EVALUATOR: _EVALUATOR,
     UserRole.CANDIDATE: frozenset({
         P.APPLICATION_SUBMIT,
         P.APPLICATION_VIEW_OWN,
@@ -154,6 +160,13 @@ class UserBase(SQLModel):
 class User(UserBase, table=True):
     # "user" is a reserved word in PostgreSQL, so the table is pluralised.
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("email = lower(email)", name="ck_users_email_lowercase"),
+        CheckConstraint(
+            "role <> 'CANDIDATE' OR department IS NULL",
+            name="ck_users_candidate_no_department",
+        ),
+    )
 
     # UUID so candidate IDs can't be guessed or enumerated in URLs.
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
@@ -161,17 +174,18 @@ class User(UserBase, table=True):
 
     # Accounts are deactivated, never deleted: past recruitments must stay
     # reconstructable for audits.
-    is_active: bool = Field(default=True, index=True)
+    is_active: bool = Field(default=True, index=True, sa_column_kwargs={"server_default": text("true")})
 
     created_at: datetime = Field(
         default_factory=utcnow,
         sa_type=DateTime(timezone=True),
+        sa_column_kwargs={"server_default": func.now()},
         nullable=False,
     )
     updated_at: datetime = Field(
         default_factory=utcnow,
         sa_type=DateTime(timezone=True),
-        sa_column_kwargs={"onupdate": utcnow},
+        sa_column_kwargs={"server_default": func.now(), "onupdate": utcnow},
         nullable=False,
     )
 
@@ -185,7 +199,7 @@ class User(UserBase, table=True):
 
     @property
     def is_evaluator(self) -> bool:
-        return self.role in (UserRole.OPERATIONAL_EVALUATOR, UserRole.HR_EVALUATOR)
+        return self.role == UserRole.OPERATIONAL_EVALUATOR
 
     @property
     def permissions(self) -> frozenset[Permission]:

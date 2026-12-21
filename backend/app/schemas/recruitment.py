@@ -1,0 +1,91 @@
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.models.enums import RequestReason
+from app.models.recruitment import RecruitmentRequestStatus
+
+
+class RequiredSkill(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100, examples=["SQL"])
+    # False = can be acquired after hiring (spec innovation scenario 1)
+    essential: bool = Field(default=True)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+
+class RecruitmentRequestCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=200, examples=["Senior Backend Engineer"])
+    description: str = Field(
+        min_length=1,
+        max_length=5000,
+        examples=["Build and maintain recruitment platform services; this role is needed to support the planned product expansion."],
+    )
+    reason: RequestReason = Field(examples=[RequestReason.NEW_POSITION])
+    responsibilities: str = Field(
+        min_length=1,
+        max_length=5000,
+        examples=["Design REST APIs; maintain the PostgreSQL schema; review pull requests."],
+    )
+    required_skills: list[RequiredSkill] = Field(
+        min_length=1,
+        max_length=50,
+        examples=[[{"name": "Python", "essential": True}, {"name": "Docker", "essential": False}]],
+    )
+    department: str = Field(min_length=1, max_length=100, examples=["Engineering"])
+    number_of_positions: int = Field(gt=0, le=1000, examples=[2])
+
+    @field_validator("title", "description", "responsibilities", "department")
+    @classmethod
+    def reject_blank_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+
+class RecruitmentRequestRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    title: str
+    description: str
+    reason: RequestReason
+    responsibilities: str
+    required_skills: list[RequiredSkill]
+    department: str
+    number_of_positions: int
+    requested_by: UUID
+    status: RecruitmentRequestStatus
+    hr_comment: str | None
+    reviewed_by: UUID | None
+    reviewed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class RecruitmentRequestDecision(BaseModel):
+    comment: str | None = Field(
+        default=None,
+        max_length=4000,
+        examples=["Please confirm the approved budget and expected start date."],
+    )
+
+    @field_validator("comment")
+    @classmethod
+    def normalize_comment(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None

@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 
+from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, create_engine
 
@@ -28,6 +29,11 @@ engine: Engine = create_engine(
     pool_pre_ping=True,
     connect_args=connect_args,
 )
+
+
+@event.listens_for(engine, "connect")
+def announce_database_connection(dbapi_connection, connection_record) -> None:
+    print("Database connection established successfully.", flush=True)
 
 
 def get_session() -> Iterator[Session]:

@@ -7,9 +7,8 @@ from logging.config import fileConfig
 from alembic import context
 from sqlmodel import SQLModel
 
-from app.core.config import settings
-from app.database.session import engine
-import app.models.user  # Enregistre User dans SQLModel.metadata.
+from app.database.session import database_url, engine
+import app.models  # Register all SQLModel tables in metadata.
 
 config = context.config
 
@@ -21,7 +20,7 @@ target_metadata = SQLModel.metadata
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=settings.DATABASE_URL,
+        url=database_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
