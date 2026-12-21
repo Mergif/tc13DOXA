@@ -23,6 +23,7 @@ def at(hours: float) -> str:
 
 @pytest.fixture(autouse=True)
 def uploads(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
     monkeypatch.setattr(settings, "UPLOAD_DIR", tmp_path)
     return tmp_path
 

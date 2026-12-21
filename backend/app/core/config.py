@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 from pydantic import Field
@@ -21,7 +22,16 @@ class Settings(BaseSettings):
     AI_SERVICE_KEY: str | None = None
     AI_SERVICE_TIMEOUT: float = Field(default=120.0, ge=90.0)  # seconds; LLM calls are slow
 
-    # Uploaded candidate files (CV, cover letters...). Outside the code, never served directly.
+    # Uploaded candidate files (CV, cover letters...): never served directly, only through
+    # the API after a permission check.
+    # "s3" = Neon Object Storage bucket (default when AWS_ENDPOINT_URL_S3 is set, see
+    # `neon env pull`); "local" = UPLOAD_DIR on this machine (tests, offline development).
+    STORAGE_BACKEND: Literal["s3", "local"] | None = None
+    S3_BUCKET: str = "uploads"
+    AWS_ENDPOINT_URL_S3: str | None = None
+    AWS_REGION: str | None = None
+    AWS_ACCESS_KEY_ID: str | None = None
+    AWS_SECRET_ACCESS_KEY: str | None = None
     UPLOAD_DIR: Path = Path(__file__).resolve().parents[2] / "private_uploads"
     MAX_UPLOAD_BYTES: int = 5 * 1024 * 1024
 
@@ -32,6 +42,10 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str | None = None
     SMTP_FROM_EMAIL: str = "noreply@localhost"
     SMTP_USE_TLS: bool = True
+
+    @property
+    def storage_backend(self) -> str:
+        return self.STORAGE_BACKEND or ("s3" if self.AWS_ENDPOINT_URL_S3 else "local")
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,

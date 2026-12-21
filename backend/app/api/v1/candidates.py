@@ -4,7 +4,6 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile, status
-from fastapi.responses import FileResponse
 from sqlmodel import select
 
 from app.core.dependencies import SessionDep, require_permission, require_roles
@@ -13,7 +12,7 @@ from app.models.base import utcnow
 from app.models.enums import DocumentType
 from app.models.user import Permission, User, UserRole
 from app.schemas.candidate import CandidateCreate, CandidateRead, CandidateStaffRead, CandidateUpdate, DocumentRead
-from app.services.applications import file_path, profile_of, save_upload
+from app.services.applications import download, profile_of, store_upload
 from app.services.errors import Conflict, NotFound
 
 router = APIRouter(prefix="/candidates", tags=["candidates"])
@@ -68,11 +67,7 @@ def upload_document(
     document_type: Annotated[DocumentType, Form()] = DocumentType.CV,
 ):
     """Add a document to the candidate's library (a new CV is a new document; old ones are kept)."""
-    document = save_upload(profile_of(session, user), file, document_type)
-    session.add(document)
-    session.commit()
-    session.refresh(document)
-    return document
+    return store_upload(session, profile_of(session, user), file, document_type)
 
 
 @router.get("/me/documents", response_model=list[DocumentRead])
@@ -87,7 +82,7 @@ def list_documents(session: SessionDep, user: CandidateUser, include_archived: b
 @router.get("/me/documents/{document_id}")
 def download_document(document_id: UUID, session: SessionDep, user: CandidateUser):
     document = own_document(session, profile_of(session, user), document_id)
-    return FileResponse(file_path(document), filename=document.original_filename, media_type=document.mime_type)
+    return download(document)
 
 
 @router.delete("/me/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

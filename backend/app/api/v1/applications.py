@@ -5,7 +5,6 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
-from fastapi.responses import FileResponse
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
@@ -27,11 +26,11 @@ from app.services.applications import (
     FINAL,
     application_documents,
     change_status,
-    file_path,
+    download,
     get_visible,
     missing_documents,
     profile_of,
-    save_upload,
+    store_upload,
     visible_filter,
 )
 from app.services.errors import Conflict, Forbidden, NotFound, Unprocessable
@@ -117,11 +116,7 @@ def upload_supporting_document(
         raise Unprocessable("The CV is chosen when applying; upload other documents here")
     if application.status in FINAL:
         raise Conflict(f"This application is {application.status.value}")
-    document = save_upload(profile_of(session, user), file, document_type, application_id=application.id)
-    session.add(document)
-    session.commit()
-    session.refresh(document)
-    return document
+    return store_upload(session, profile_of(session, user), file, document_type, application_id=application.id)
 
 
 @router.post("/me/{application_id}/withdraw", response_model=ApplicationRead)
@@ -178,7 +173,7 @@ def download_document(application_id: UUID, document_id: UUID, session: SessionD
     document = next((d for d in application_documents(session, application) if d.id == document_id), None)
     if document is None:
         raise NotFound("Document not found")
-    return FileResponse(file_path(document), filename=document.original_filename, media_type=document.mime_type)
+    return download(document)
 
 
 @router.get("/{application_id}/history", response_model=list[HistoryRead])

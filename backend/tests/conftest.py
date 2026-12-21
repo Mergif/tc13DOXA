@@ -24,6 +24,14 @@ from sqlmodel import Session
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
+# Tests never touch the real bucket of .env: files go to a temporary folder.
+import tempfile  # noqa: E402
+
+from app.core.config import settings as _settings  # noqa: E402
+
+_settings.STORAGE_BACKEND = "local"
+_settings.UPLOAD_DIR = Path(tempfile.mkdtemp(prefix="doxa-test-uploads-"))
+
 
 def _normalize(url: str) -> str:
     for prefix in ("postgres://", "postgresql://"):

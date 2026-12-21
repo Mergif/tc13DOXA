@@ -4,12 +4,15 @@ changes (each one written to application_status_history), candidate files."""
 import hashlib
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy import or_
 from sqlmodel import Session, select
 
 from app.core.config import settings
+from app.integrations import object_storage
 from app.models import (
     Application,
     ApplicationStatusHistory,
@@ -161,7 +164,8 @@ def refresh_after_interviews(session: Session, application: Application, user: U
 
 # --------------------------------------------------------------------------- #
 # Files (Khadidja's upload rules: PDF or DOCX, checked by content, size limit,
-# the user's file name is never used as a path)
+# the user's file name is never used as a key). The bytes go to object storage
+# (Neon bucket); Postgres keeps only the key.
 # --------------------------------------------------------------------------- #
 FILE_TYPES = {
     ".pdf": (b"%PDF-", "application/pdf"),
@@ -169,8 +173,10 @@ FILE_TYPES = {
 }
 
 
-def save_upload(candidate: CandidateProfile, file: UploadFile, document_type: DocumentType,
-                application_id: uuid.UUID | None = None) -> CandidateDocument:
+def store_upload(session: Session, candidate: CandidateProfile, file: UploadFile, document_type: DocumentType,
+                 application_id: uuid.UUID | None = None) -> CandidateDocument:
+    """Check the file, put it in storage, save its row. If the row cannot be saved,
+    the stored file is removed again, so no orphan file is left behind."""
     name = Path(file.filename or "document").name[-255:]
     extension = Path(name).suffix.lower()
     content = file.file.read(settings.MAX_UPLOAD_BYTES + 1)
@@ -180,19 +186,32 @@ def save_upload(candidate: CandidateProfile, file: UploadFile, document_type: Do
         raise Unprocessable("The file is empty")
     if extension not in FILE_TYPES or not content.startswith(FILE_TYPES[extension][0]):
         raise Unprocessable("Only PDF or DOCX files are accepted")
-    key = f"{candidate.id}/{uuid.uuid4().hex}{extension}"
-    path = settings.UPLOAD_DIR / key
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
-    return CandidateDocument(
+    key = f"candidates/{candidate.id}/{uuid.uuid4().hex}{extension}"
+    mime = FILE_TYPES[extension][1]
+    object_storage.put(key, content, mime)
+    document = CandidateDocument(
         candidate_id=candidate.id, document_type=document_type, application_id=application_id,
-        original_filename=name, storage_key=key, mime_type=FILE_TYPES[extension][1], size_bytes=len(content),
+        original_filename=name, storage_key=key, mime_type=mime, size_bytes=len(content),
         checksum_sha256=hashlib.sha256(content).hexdigest(),
     )
+    session.add(document)
+    try:
+        session.commit()
+    except Exception:
+        session.rollback()
+        object_storage.delete(key)
+        raise
+    session.refresh(document)
+    return document
 
 
-def file_path(document: CandidateDocument) -> Path:
-    path = (settings.UPLOAD_DIR / document.storage_key).resolve()
-    if settings.UPLOAD_DIR.resolve() not in path.parents or not path.is_file():
-        raise NotFound("File missing on the server")
-    return path
+def download(document: CandidateDocument) -> StreamingResponse:
+    stream = object_storage.open_stream(document.storage_key)
+    if stream is None:
+        raise NotFound("File missing in storage")
+    safe_name = quote(document.original_filename)
+    return StreamingResponse(stream, media_type=document.mime_type, headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{safe_name}",
+        "Content-Length": str(document.size_bytes),
+        "X-Content-Type-Options": "nosniff",
+    })
