@@ -28,8 +28,21 @@ tc13DOXA/
     │   │   ├── prompt.py       draft + channels prompts
     │   │   ├── service.py      draft_posting(), plan_channels()
     │   │   └── router.py       POST /v1/posting/draft, /channels, /completeness   GET /channels/catalog
+    │   ├── cv/                 step 6, part 1: CV PDF -> structured profile (once per CV)
+    │   │   ├── text.py         PDF -> text, removes name / contacts (never sent to the LLM)
+    │   │   ├── schema.py       profile shape, quote guard, durations, repairs of sloppy model output (pure code)
+    │   │   ├── prompt.py       extraction prompt
+    │   │   ├── service.py      build_record(): 1 call (+1 if the profile visibly misses entries)
+    │   │   ├── chunks.py       profile -> one chunk per item (job / training / skill...), pure code
+    │   │   ├── store.py        save profile + chunks (embedded) in the db, search_chunks()
+    │   │   └── router.py       POST /v1/cvs/profile  (multipart: file + cv_id)
+    │   ├── db.py               SQLAlchemy + pgvector: tables of the `ai` schema (cv_profile, cv_chunk)
+    │   ├── embeddings.py       local multilingual-e5-base through LangChain (no tokens)
     │   ├── api_common.py       X-AI-Key check + LLM error -> HTTP code (shared by routers)
-    ├── scripts/                chat_cli.py, simulate.py (LLM plays the manager), posting_demo.py, samples.py
+    ├── scripts/                chat_cli.py, simulate.py (LLM plays the manager), posting_demo.py, samples.py,
+    │                           profile_sample.py (profiles for 20 varied CVs -> data/profiles/, gitignored),
+    │                           load_profiles.py (data/profiles/*.json -> database, no tokens)
+    ├── docker-compose.yml      local Postgres + pgvector (until we plug into Neon)
     ├── tests/                  free tests (fake LLM, no API key) + test_live.py (real call, opt-in)
     ├── .env.example  requirements.txt  pytest.ini
 ```
@@ -48,7 +61,7 @@ if (!(Test-Path .env)) { copy .env.example .env }    (only creates .env if missi
 
 ## How to test, in this order
 
-1. **Free tests (no key needed)** -> `pytest -q` expected: `48 passed, 2 deselected`
+1. **Free tests (no key needed)** -> `pytest -q` expected: `63 passed, 2 deselected`
    **One real call** (uses ~2k tokens) -> `pytest -m live -s` prints the bot's first answer
 2. **Start the server** -> `uvicorn app.main:app --reload --port 8001`
    - open http://localhost:8001/
@@ -62,6 +75,12 @@ if (!(Test-Path .env)) { copy .env.example .env }    (only creates .env if missi
    Run each 3-5 times (LLMs vary). Read the transcript, not only the PASS/FAIL lines.
 5. **Posting demo (steps 3-4)**  ->  `python -m scripts.posting_demo`   (~6k tokens)
    draft from Nassim's approved request -> regenerate "plus court" -> channels ranking + captions
+6. **CV profiles** -> `python -m scripts.profile_sample` (20 varied CVs, ~120k tokens, 1-3 min)
+   or `python -m scripts.profile_sample CV-0003 CV-0209`. CVs folder: `CV_DIR` env var
+   (default `D:\Dev_Projects\TC\CV-ATS-400-DZ`). Open the JSON files in `data/profiles/` to review them.
+7. **Database + RAG index** (no tokens) -> start Docker Desktop, then
+   `docker compose up -d` then `python -m scripts.load_profiles --ask "Power BI dans une banque"`
+   (first run downloads the embedding model, ~1.1 GB). Database tests: `pytest -m db`.
 
 What a good turn looks like: ONE question, with a suggested answer, short; `missing:` gets shorter;
 it challenges contradictions; it never submits; the draft contains only what the manager said or accepted.

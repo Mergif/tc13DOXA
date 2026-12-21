@@ -25,29 +25,29 @@ class LLMOutputError(RuntimeError):
     """The model kept returning output we could not use."""
 
 
-_models: dict = {}  # one client per temperature, created on first use
+_models: dict = {}  # one client per (temperature, timeout), created on first use
 
 
 def llm_configured() -> bool:
     return bool(os.getenv("LLM_API_KEY"))
 
 
-def get_chat_model(temperature: float = 0.3) -> BaseChatModel:
+def get_chat_model(temperature: float = 0.3, timeout: int = 60) -> BaseChatModel:
     """The LangChain chat model for our gateway. Raises LLMNotConfigured if there is no key."""
-    if temperature not in _models:
+    if (temperature, timeout) not in _models:
         key = os.getenv("LLM_API_KEY")
         if not key:
             raise LLMNotConfigured("LLM_API_KEY is not set (copy .env.example to .env and fill it in)")
-        _models[temperature] = init_chat_model(
+        _models[(temperature, timeout)] = init_chat_model(
             MODEL,
             model_provider=PROVIDER,
             api_key=key,
             base_url=os.getenv("LLM_BASE_URL") or None,
             temperature=temperature,
-            timeout=60,
+            timeout=timeout,
             max_retries=2,  # network / 5xx retries, handled by the provider client
         )
-    return _models[temperature]
+    return _models[(temperature, timeout)]
 
 
 def tokens_used(message: Optional[BaseMessage]) -> int:
@@ -58,10 +58,10 @@ def tokens_used(message: Optional[BaseMessage]) -> int:
 
 # ---------- structured output chains (shared by every feature) ----------
 
-def structured_llm(schema, temperature: float = 0.3):
+def structured_llm(schema, temperature: float = 0.3, timeout: int = 60):
     """Chat model forced to answer by calling a tool shaped like `schema` (a Pydantic class).
     Returns {raw, parsed, parsing_error}. Each feature's service wraps this so tests can replace it."""
-    return get_chat_model(temperature).with_structured_output(schema, method="function_calling", include_raw=True)
+    return get_chat_model(temperature, timeout).with_structured_output(schema, method="function_calling", include_raw=True)
 
 
 def check_structured(result: dict) -> dict:
