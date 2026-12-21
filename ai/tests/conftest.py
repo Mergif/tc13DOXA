@@ -1,4 +1,5 @@
 import pytest
+from pydantic import BaseModel
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
@@ -7,9 +8,9 @@ from app.request_assistant.service import TurnOutput
 
 
 class FakeStructuredLLM:
-    """Stands in for `chat_model.with_structured_output(TurnOutput, include_raw=True)`. Costs nothing.
+    """Stands in for `chat_model.with_structured_output(<Schema>, include_raw=True)`. Costs nothing.
 
-    Each scripted answer is either a TurnOutput (valid tool call) or a string (an error message,
+    Each scripted answer is either a Pydantic object (valid tool call) or a string (an error message,
     as if the model's tool arguments failed validation). Answers are consumed one per call.
     """
 
@@ -23,7 +24,7 @@ class FakeStructuredLLM:
         self.last_prompt = prompt_value
         answer = self.answers.pop(0)
         raw = AIMessage(content="", usage_metadata={"input_tokens": 80, "output_tokens": 20, "total_tokens": 100})
-        if isinstance(answer, TurnOutput):
+        if isinstance(answer, BaseModel):
             return {"raw": raw, "parsed": answer, "parsing_error": None}
         return {"raw": raw, "parsed": None, "parsing_error": ValueError(answer)}
 
@@ -33,9 +34,11 @@ class FakeStructuredLLM:
 
 @pytest.fixture
 def fake_llm(monkeypatch):
-    def install(answers):
+    """fake_llm(answers)                    -> replaces the request assistant's model
+       fake_llm(answers, target=module)     -> replaces `module.structured_llm` (e.g. app.posting.service)"""
+    def install(answers, target=service):
         fake = FakeStructuredLLM(answers)
-        monkeypatch.setattr(service, "structured_llm", fake.runnable)
+        monkeypatch.setattr(target, "structured_llm", lambda *args, **kwargs: fake.runnable())
         return fake
     return install
 

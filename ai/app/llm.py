@@ -54,3 +54,29 @@ def tokens_used(message: Optional[BaseMessage]) -> int:
     """Total tokens of one model answer (0 if the provider did not report usage)."""
     usage = getattr(message, "usage_metadata", None) or {}
     return int(usage.get("total_tokens", 0))
+
+
+# ---------- structured output chains (shared by every feature) ----------
+
+def structured_llm(schema, temperature: float = 0.3):
+    """Chat model forced to answer by calling a tool shaped like `schema` (a Pydantic class).
+    Returns {raw, parsed, parsing_error}. Each feature's service wraps this so tests can replace it."""
+    return get_chat_model(temperature).with_structured_output(schema, method="function_calling", include_raw=True)
+
+
+def check_structured(result: dict) -> dict:
+    """Raise LLMOutputError if the model did not produce a valid object (this triggers the retry)."""
+    if result.get("parsing_error") is not None or result.get("parsed") is None:
+        raise LLMOutputError(f"Invalid model output: {result.get('parsing_error') or 'no tool call'}")
+    return result
+
+
+def structured_chain(prompt, llm, attempts: int = 2):
+    """prompt | llm (structured, include_raw) | check, the whole chain retried once on invalid output."""
+    from langchain_core.runnables import RunnableLambda
+
+    return (prompt | llm | RunnableLambda(check_structured)).with_retry(
+        stop_after_attempt=attempts,
+        retry_if_exception_type=(LLMOutputError,),
+        wait_exponential_jitter=False,
+    )

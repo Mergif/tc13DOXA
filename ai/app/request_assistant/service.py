@@ -9,10 +9,11 @@ from typing import Literal, Optional
 
 from langchain_core.messages import SystemMessage
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.runnables import Runnable, RunnableLambda
+from langchain_core.runnables import Runnable
 from pydantic import BaseModel, Field
 
-from app.llm import LLMOutputError, get_chat_model, tokens_used
+from app import llm
+from app.llm import tokens_used
 
 from .prompt import SYSTEM_PROMPT, USER_TEMPLATE
 from .schema import JobRequest, missing_fields
@@ -58,23 +59,12 @@ PROMPT = ChatPromptTemplate.from_messages([
 def structured_llm() -> Runnable:
     """Chat model forced to answer with the TurnOutput tool. Returns {raw, parsed, parsing_error}.
     Tests replace this function with a fake (see tests/conftest.py)."""
-    return get_chat_model().with_structured_output(TurnOutput, method="function_calling", include_raw=True)
-
-
-def _check(result: dict) -> dict:
-    """Raise if the model did not produce a valid TurnOutput, so with_retry calls it again."""
-    if result.get("parsing_error") is not None or result.get("parsed") is None:
-        raise LLMOutputError(f"Invalid model output: {result.get('parsing_error') or 'no tool call'}")
-    return result
+    return llm.structured_llm(TurnOutput, temperature=0.3)
 
 
 def build_chain() -> Runnable:
-    chain = PROMPT | structured_llm() | RunnableLambda(_check)
-    return chain.with_retry(
-        stop_after_attempt=MAX_ATTEMPTS,
-        retry_if_exception_type=(LLMOutputError,),
-        wait_exponential_jitter=False,
-    )
+    """prompt | model forced to call TurnOutput | check, retried once (see app/llm.py structured_chain)."""
+    return llm.structured_chain(PROMPT, structured_llm(), attempts=MAX_ATTEMPTS)
 
 
 def build_inputs(draft: JobRequest, history: list, manager_msg: str) -> dict:

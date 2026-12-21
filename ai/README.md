@@ -16,13 +16,20 @@ tc13DOXA/
     ├── app/
     │   ├── main.py             FastAPI app (+ /health)
     │   ├── llm.py              shared LangChain model: get_chat_model(), tokens_used()
-    │   └── request_assistant/
-    │       ├── schema.py       shape of a hiring request + missing_fields() (pure code)
-    │       ├── prompt.py       system prompt + user template (edit this to change behaviour)
-    │       ├── service.py      turn() = prompt | model.with_structured_output(TurnOutput), retried once;
-    │       │                   guard_draft() puts back items the model dropped silently
-    │       └── router.py       POST /v1/request-assistant/turn  and  /completeness
-    ├── scripts/                chat_cli.py (talk to it), simulate.py (LLM plays the manager)
+    │   ├── request_assistant/
+    │   │   ├── schema.py       shape of a hiring request + missing_fields() (pure code)
+    │   │   ├── prompt.py       system prompt + user template (edit this to change behaviour)
+    │   │   ├── service.py      turn() = prompt | model.with_structured_output(TurnOutput), retried once;
+    │   │   │                   guard_draft() puts back items the model dropped silently
+    │   │   └── router.py       POST /v1/request-assistant/turn  and  /completeness
+    │   ├── posting/            steps 3-4: job posting draft + channels & captions (2 one-call workflows)
+    │   │   ├── catalog.py      the channels the AI may choose from + the company paragraph (edit here)
+    │   │   ├── schema.py       posting shape, guard, full text, missing_posting() (pure code)
+    │   │   ├── prompt.py       draft + channels prompts
+    │   │   ├── service.py      draft_posting(), plan_channels()
+    │   │   └── router.py       POST /v1/posting/draft, /channels, /completeness   GET /channels/catalog
+    │   ├── api_common.py       X-AI-Key check + LLM error -> HTTP code (shared by routers)
+    ├── scripts/                chat_cli.py, simulate.py (LLM plays the manager), posting_demo.py, samples.py
     ├── tests/                  free tests (fake LLM, no API key) + test_live.py (real call, opt-in)
     ├── .env.example  requirements.txt  pytest.ini
 ```
@@ -41,7 +48,7 @@ if (!(Test-Path .env)) { copy .env.example .env }    (only creates .env if missi
 
 ## How to test, in this order
 
-1. **Free tests (no key needed)** -> `pytest -q` expected: `25 passed, 1 deselected`
+1. **Free tests (no key needed)** -> `pytest -q` expected: `48 passed, 2 deselected`
    **One real call** (uses ~2k tokens) -> `pytest -m live -s` prints the bot's first answer
 2. **Start the server** -> `uvicorn app.main:app --reload --port 8001`
    - open http://localhost:8001/
@@ -53,6 +60,8 @@ if (!(Test-Path .env)) { copy .env.example .env }    (only creates .env if missi
 3. **Talk to it in the terminal** -> `python -m scripts.chat_cli` (`/draft` shows the draft, `/quit` exits)
 4. **Automatic conversation** -> `python -m scripts.simulate nassim` and `python -m scripts.simulate dev`
    Run each 3-5 times (LLMs vary). Read the transcript, not only the PASS/FAIL lines.
+5. **Posting demo (steps 3-4)**  ->  `python -m scripts.posting_demo`   (~6k tokens)
+   draft from Nassim's approved request -> regenerate "plus court" -> channels ranking + captions
 
 What a good turn looks like: ONE question, with a suggested answer, short; `missing:` gets shorter;
 it challenges contradictions; it never submits; the draft contains only what the manager said or accepted.
