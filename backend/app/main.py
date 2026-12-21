@@ -1,58 +1,41 @@
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.v1.router import api_router
 from app.core.config import settings
-from app.middleware.request_id import RequestIDMiddleware
-from app.middleware.logging import LoggingMiddleware
+from app.database.init_db import init_db
 from app.middleware.error_handling import global_exception_handler
+from app.middleware.logging import LoggingMiddleware
+from app.middleware.request_id import RequestIDMiddleware
 
-from app.api.v1.auth import router as auth_router
-from app.api.v1.candidates import router as candidates_router
-
-app = FastAPI(
-    title=settings.PROJECT_NAME,
-    debug=settings.DEBUG,
-)
-app.include_router(candidates_router, prefix=settings.API_V1_PREFIX)
-app.include_router(auth_router, prefix=settings.API_V1_PREFIX)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
 
-# Global error handling
-app.add_exception_handler(Exception, global_exception_handler)
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
 
 
-# CORS configuration
-origins = [
-    origin.strip()
-    for origin in settings.FRONTEND_ORIGINS.split(",")
-    if origin.strip()
-]
+app = FastAPI(title=settings.PROJECT_NAME, debug=settings.DEBUG, lifespan=lifespan)
 
+# Le dernier middleware ajouté est le plus externe.
+app.add_middleware(LoggingMiddleware)
+app.add_middleware(RequestIDMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=[o.strip() for o in settings.FRONTEND_ORIGINS.split(",") if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_exception_handler(Exception, global_exception_handler)
+app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
 
-# Custom middleware
-app.add_middleware(LoggingMiddleware)
-app.add_middleware(RequestIDMiddleware)
-
-
-@app.get("/")
-def root():
-    return {
-        "message": "Welcome to Doxa API"
-    }
-
-@app.get("/test-error")
-def test_error():
-    raise RuntimeError("This is a test error")
 @app.get("/health")
-def health_check():
-    return {
-        "status": "healthy"
-    }
+def health():
+    return {"status": "ok"}
