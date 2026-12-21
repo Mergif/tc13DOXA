@@ -1,12 +1,35 @@
+from collections.abc import Iterator
+
+from sqlalchemy.engine import Engine
 from sqlmodel import Session, create_engine
+
 from app.core.config import settings
 
-engine = create_engine(
-    settings.DATABASE_URL,
+
+def normalize_database_url(url: str) -> str:
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+database_url = normalize_database_url(settings.DATABASE_URL)
+
+if database_url.startswith("sqlite"):
+    connect_args = {"check_same_thread": False}
+elif database_url.startswith("postgresql+psycopg://"):
+    connect_args = {"prepare_threshold": None}
+else:
+    connect_args = {}
+
+engine: Engine = create_engine(
+    database_url,
     echo=settings.DEBUG,
     pool_pre_ping=True,
+    connect_args=connect_args,
 )
 
-def get_session():
+
+def get_session() -> Iterator[Session]:
     with Session(engine) as session:
         yield session

@@ -5,7 +5,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
-import core.config  # noqa: F401  (loads .env before the settings below are read)
+import app.core.config  # noqa: F401  (loads .env before the settings below are read)
 from pwdlib import PasswordHash
 
 # In production set SECRET_KEY (e.g. `openssl rand -hex 32`). Without it a
