@@ -10,7 +10,7 @@ from dataclasses import replace
 from datetime import date, datetime, time
 from typing import Optional, Protocol
 
-from .models import Evaluator, Interview, Job, PlannedInterview
+from .models import Evaluation, Evaluator, Interview, Job, PlannedInterview
 from .scheduler import next_working_day, working_days
 
 
@@ -25,6 +25,8 @@ class BackendPort(Protocol):
     def candidate_names(self, cv_ids: list[str]) -> dict[str, str]: ...
     def resume_summary(self, cv_id: str) -> Optional[dict]: ...
     def cv_items(self, cv_ids: list[str]) -> dict[str, list[dict]]: ...
+    def list_evaluations(self, job_id: str, cv_id: Optional[str] = None) -> list[Evaluation]: ...
+    def add_evaluations(self, evaluations: list[Evaluation]) -> None: ...
 
 
 class MockBackend:
@@ -38,6 +40,7 @@ class MockBackend:
         self.profiles = dict(profiles or {})
         self.items = dict(items or {})   # cv_id -> [{item_id, text, quote}] (tests); else read from the DB
         self.use_db = use_db              # read candidate names / CV summaries from our `ai` schema
+        self.evaluations: list[Evaluation] = []
         self._lock = threading.Lock()
 
     # ---- reads ----
@@ -109,6 +112,13 @@ class MockBackend:
                 pass
         return out
 
+    def list_evaluations(self, job_id, cv_id=None):
+        return [e for e in self.evaluations if e.job_id == job_id and (cv_id is None or e.cv_id == cv_id)]
+
+    def add_evaluations(self, evaluations):
+        with self._lock:
+            self.evaluations.extend(evaluations)
+
     # ---- writes (only reached after a human confirmed) ----
     def create_interviews(self, planned):
         out = []
@@ -167,7 +177,32 @@ def seed(today: Optional[date] = None, use_db: bool = True) -> MockBackend:
         Job("JOB-DEV-01", dev_request(), ["CV-0322", "CV-0143", "CV-0274", "CV-0179"]),
         Job("JOB-AM-01", nassim_request(), ["CV-0198", "CV-0394", "CV-0017"]),
     ]
-    return MockBackend(jobs, evaluators, use_db=use_db)
+    backend = MockBackend(jobs, evaluators, use_db=use_db)
+    backend.add_evaluations(_seed_evaluations())
+    return backend
+
+
+# Interview results of the dev job, written so that the top candidate splits the deciders:
+# excellent on the must-haves, weak on Docker (teachable) and spoken English (nice to have).
+_EVALS = {
+    "CV-0322": {"q1": (4, "EV-2", "A expliqué en détail l'architecture React/Node de son projet, très solide"),
+                "q2": (3, "EV-3", "Requêtes avec jointures correctes, index compris"),
+                "q3": (2, "EV-3", "N'a jamais déployé avec Docker, mais a vite compris image vs conteneur"),
+                "q4": (2, "EV-4", "Lit la documentation sans problème, oral hésitant")},
+    "CV-0143": {"q1": (3, "EV-2", "Bonne maîtrise de React, Node.js plus superficiel"),
+                "q2": (3, "EV-3", "Modélisation correcte"),
+                "q3": (3, "EV-3", "A utilisé docker-compose en stage"),
+                "q4": (3, "EV-4", "À l'aise à l'oral comme à l'écrit")},
+    "CV-0274": {"q1": (3, "EV-2", "Projet Next.js/Node complet"),
+                "q2": (2, "EV-3", "Difficultés sur les jointures"),
+                "q3": (1, "EV-3", "Ne connaît pas Docker"),
+                "q4": (3, "EV-4", "Bon niveau d'anglais")},
+}
+
+
+def _seed_evaluations() -> list[Evaluation]:
+    return [Evaluation(f"EVAL-{cv[-4:]}-{q}", "JOB-DEV-01", cv, ev, q, score, comment)
+            for cv, scores in _EVALS.items() for q, (score, ev, comment) in scores.items()]
 
 
 _backend: Optional[MockBackend] = None

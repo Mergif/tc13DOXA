@@ -58,3 +58,18 @@ class PlannedInterview:
     evaluator_ids: list[str]
     note: str = ""                                      # why not the preferred evaluator, uncovered skills...
     replaces: Optional[str] = None                      # interview id, for a reschedule
+
+
+@dataclass
+class Evaluation:
+    """What an evaluator records after an interview (step 8): one score per requirement assessed.
+    Format proposed by the AI team for the backend: {id, job_id, cv_id, interview_id, evaluator_id,
+    requirement_id, score 1-4, comment}."""
+    id: str
+    job_id: str
+    cv_id: str
+    evaluator_id: str
+    requirement_id: str
+    score: int                                          # 1 insufficient, 2 below, 3 meets, 4 exceeds
+    comment: str = ""
+    interview_id: Optional[str] = None

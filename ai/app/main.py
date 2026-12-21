@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from app.api_common import warn_if_auth_open
 from app.assistant.router import router as assistant_router
 from app.cv.router import router as cv_router
+from app.decision.router import router as decision_router
 from app.llm import MODEL, llm_configured
 from app.posting.router import router as posting_router
 from app.request_assistant.router import router as request_assistant_router
@@ -26,6 +27,7 @@ app.include_router(cv_router)
 app.include_router(screening_router)
 app.include_router(search_router)
 app.include_router(assistant_router)
+app.include_router(decision_router)
 
 
 @app.get("/health")
