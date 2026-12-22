@@ -66,6 +66,8 @@ class Application(SQLModel, table=True):
     cv_document_id: uuid.UUID = Field(nullable=False, index=True)
     status: ApplicationStatus = enum_field(ApplicationStatus, "applicationstatus", default=ApplicationStatus.SUBMITTED)
     submitted_at: datetime = created_at_field()
+    # The recruiter sent the shortlisted candidate to the internal evaluator, who only sees it from then on.
+    sent_to_evaluator_at: datetime | None = optional_datetime_field()
     recruiter_summary: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     manager_decision: HiringDecision | None = enum_field(HiringDecision, "hiringdecision", nullable=True)
     manager_decision_by: uuid.UUID | None = Field(default=None, foreign_key="users.id", nullable=True)

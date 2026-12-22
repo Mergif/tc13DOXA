@@ -492,7 +492,8 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
         else await B.applications.reject(id, reason || 'Profile does not match the requirements');
         return true;
       },
-      action === 'shortlist' ? 'Candidate shortlisted' : 'Candidate rejected'
+      action === 'shortlist' ? 'Candidate shortlisted' : 'Candidate rejected',
+      action === 'shortlist' ? 'Open the Shortlist page to send them to the internal evaluator.' : undefined
     );
     return done === true;
   };

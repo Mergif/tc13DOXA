@@ -120,6 +120,8 @@ export const applications = {
   review: (id: string, result: 'shortlist' | 'reject' | 'needs_information', comments?: string) =>
     api(`/applications/${id}/reviews`, 'POST', { json: { result, comments } }),
   shortlist: (id: string, comment?: string) => api(`/applications/${id}/shortlist`, 'POST', { json: { comment } }),
+  /** The candidate and their CV appear in the internal evaluator's Schedule Interviews page. */
+  sendToEvaluator: (id: string) => api(`/applications/${id}/send-to-evaluator`, 'POST'),
   requestInformation: (id: string, reason: string) => api(`/applications/${id}/request-information`, 'POST', { json: { reason } }),
   documents: async (id: string) => (await api<{ documents: BDocument[] }>(`/applications/${id}`)).documents,
   uploadDocument: (id: string, file: File, documentType: string) => {

@@ -207,6 +207,7 @@ export interface BApplication {
   job_title?: string | null;
   candidate_name?: string | null;
   candidate_email?: string | null;
+  sent_to_evaluator_at?: string | null; // null = the coordinator does not see it yet
   recruiter_summary?: string | null;
   information_request?: string | null; // candidate's own list only
   ai_screening?: AiScreening | null;

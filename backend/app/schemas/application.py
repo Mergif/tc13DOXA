@@ -38,6 +38,7 @@ class ApplicationListed(ApplicationRead):
 
 
 class ApplicationStaffRead(ApplicationRead):
+    sent_to_evaluator_at: datetime | None = None
     recruiter_summary: str | None
     ai_screening: dict | None = None  # AI suggestions only (never shown to the candidate)
     manager_decision: HiringDecision | None

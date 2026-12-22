@@ -9,6 +9,7 @@ from sqlmodel import select
 
 from app.core.dependencies import CurrentUser, SessionDep, require_permission
 from app.models import CandidateProfile, ScreeningReview
+from app.models.base import utcnow
 from app.models.enums import ApplicationStatus as S
 from app.models.enums import NotificationType as NT
 from app.models.user import Permission, User, UserRole
@@ -65,18 +66,35 @@ def _require_recruiter_review(session, application) -> None:
 
 
 @router.post("/{application_id}/shortlist", response_model=ApplicationStaffRead)
-def shortlist(application_id: UUID, data: CommentCreate, session: SessionDep, user: Screener,
-              background: BackgroundTasks, runner: JobRunnerDep):
+def shortlist(application_id: UUID, data: CommentCreate, session: SessionDep, user: Screener):
+    """The candidate joins the recruiter's shortlist. The internal evaluator sees them once the recruiter
+    sends them (POST /{application_id}/send-to-evaluator)."""
     application = get_visible(session, user, application_id, for_update=True)
     _require_recruiter_review(session, application)
     change_status(session, application, S.SHORTLISTED, user, data.comment)
+    session.commit()
+    session.refresh(application)
+    return application
+
+
+@router.post("/{application_id}/send-to-evaluator", response_model=ApplicationStaffRead)
+def send_to_evaluator(application_id: UUID, session: SessionDep, user: Screener,
+                      background: BackgroundTasks, runner: JobRunnerDep):
+    """Hand a shortlisted candidate (with the CV) to the internal evaluators, who schedule the interviews."""
+    application = get_visible(session, user, application_id, for_update=True)
+    if application.status != S.SHORTLISTED:
+        raise Conflict(f"Only a shortlisted candidate can be sent ({application.status.value})")
+    if application.sent_to_evaluator_at is not None:
+        raise Conflict("This candidate was already sent to the internal evaluator")
+    application.sent_to_evaluator_at = application.updated_at = utcnow()
+    name = _candidate_user(session, application).full_name
     notify(session, users_with_role(session, UserRole.INTERNAL_EVALUATOR), NT.APPLICATION_STATUS_CHANGED,
-           "Candidate shortlisted", "A candidate is ready for evaluation: please schedule an interview.",
+           "Candidate to interview", f"{name} is ready for evaluation: please schedule an interview.",
            application_id=application.id)
     session.commit()
     session.refresh(application)
     # AI "evaluators + time slot" proposals, ready when the internal evaluator opens the application
-    background.add_task(assessor_proposals.propose_in_background, runner, application.id, user.id, "shortlisted")
+    background.add_task(assessor_proposals.propose_in_background, runner, application.id, user.id, "sent by the recruiter")
     return application
 
 

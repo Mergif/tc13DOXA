@@ -185,6 +185,7 @@ export function toApplication(a: BApplication, requestId = ''): CandidateApplica
     postingId: a.job_posting_id,
     cvDocumentId: a.cv_document_id,
     backendStatus: a.status,
+    sentToEvaluator: !!a.sent_to_evaluator_at,
     aiScreening: a.ai_screening ?? null,
     recruiterSummary: a.recruiter_summary ?? null,
     informationRequest: a.information_request ?? null,

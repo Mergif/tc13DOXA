@@ -1,6 +1,6 @@
 """AI "evaluator panel + time slot" proposals for an application's next interview (spec step 7).
 
-    candidate shortlisted            -> 3 proposals prepared in the background, internal evaluators notified
+    recruiter sends the candidate    -> 3 proposals prepared in the background, internal evaluators notified
     candidate asks for a new date    -> new slots for the SAME evaluators (reschedule proposals)
     every interview cancelled        -> new proposals
     coordinator opens the proposals  -> each option re-checked (no AI call); < 2 still valid -> regenerated

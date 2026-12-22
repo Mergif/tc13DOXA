@@ -137,6 +137,8 @@ def schedule_interview(session: Session, user: User, data: InterviewCreate, ai: 
     session.add(interview)
     session.flush()
     session.add_all([Evaluation(interview_id=interview.id, evaluator_id=e.id, assigned_by=user.id) for e in evaluators])
+    if application.sent_to_evaluator_at is None:  # scheduled directly by the recruiter or HR
+        application.sent_to_evaluator_at = utcnow()
     if application.status == S.PENDING_DECISION:  # step 9: additional evaluation, a new decision will be needed
         application.manager_decision = application.manager_decision_by = application.manager_decision_at = None
         application.manager_comment = None

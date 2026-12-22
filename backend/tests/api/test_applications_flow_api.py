@@ -71,6 +71,7 @@ def shortlisted(client, as_, posting, staff):
     assert client.post(f"{API}/applications/{app_id}/reviews", headers=rec,
                        json={"result": "shortlist"}).status_code == 201
     assert client.post(f"{API}/applications/{app_id}/shortlist", json={}, headers=rec).status_code == 200
+    assert client.post(f"{API}/applications/{app_id}/send-to-evaluator", headers=rec).status_code == 200
     return headers, user, app_id
 
 
@@ -114,6 +115,31 @@ def test_application_and_screening_flow(client, as_, posting, staff, uploads):
     assert r.status_code == 200 and r.json()["status"] == "shortlisted"
     history = client.get(f"{API}/applications/{app_id}/history", headers=rec).json()
     assert [h["to_status"] for h in history] == ["submitted", "under_review", "shortlisted"]
+
+
+def test_coordinator_sees_a_shortlisted_candidate_once_the_recruiter_sends_it(client, as_, posting, staff):
+    headers, _ = new_candidate(client, as_)
+    application = apply(client, headers, posting)
+    url, rec, coord = f"{API}/applications/{application['id']}", staff["recruiter"], staff["coordinator"]
+    cv = f"{url}/documents/{application['cv_document_id']}"
+    listed = lambda: [a["id"] for a in client.get(f"{API}/applications", headers=coord).json()]  # noqa: E731
+    notes = lambda: [n for n in client.get(f"{API}/notifications/me", headers=coord).json()  # noqa: E731
+                     if n["application_id"] == application["id"]]
+
+    assert client.post(f"{url}/send-to-evaluator", headers=rec).status_code == 409  # not shortlisted yet
+    client.post(f"{url}/reviews", json={"result": "shortlist"}, headers=rec)
+    r = client.post(f"{url}/shortlist", json={}, headers=rec)
+    assert r.status_code == 200 and r.json()["sent_to_evaluator_at"] is None
+    assert application["id"] not in listed() and notes() == []
+    assert client.get(cv, headers=coord).status_code == 404
+
+    for h in (coord, staff["manager"], headers):
+        assert client.post(f"{url}/send-to-evaluator", headers=h).status_code == 403
+    r = client.post(f"{url}/send-to-evaluator", headers=rec)
+    assert r.status_code == 200 and r.json()["status"] == "shortlisted" and r.json()["sent_to_evaluator_at"]
+    assert application["id"] in listed() and any(n["title"] == "Candidate to interview" for n in notes())
+    assert client.get(cv, headers=coord).content == PDF
+    assert client.post(f"{url}/send-to-evaluator", headers=rec).status_code == 409  # only once
 
 
 def test_reject_notifies_candidate_and_is_final(client, as_, posting, staff, session):

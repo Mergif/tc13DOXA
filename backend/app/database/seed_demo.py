@@ -592,12 +592,14 @@ def _applications(session: Session, users: dict[str, User], cands: dict, posting
 
     # 4. Lydia: shortlisted, waiting for the internal evaluator to schedule an interview
     lydia = apply("lydia", 7)
+    lydia.sent_to_evaluator_at = _now()
     screen(lydia, ScreeningResult.SHORTLIST, 80, "Strong SQL and Power BI; Python already known.")
     _walk(session, lydia, [(AS.UNDER_REVIEW, rec, None), (AS.SHORTLISTED, rec, "Matches all must-have skills")],
           lydia.submitted_at, report)
 
     # 5. Sarah (the demo candidate login): interview in 3 days, to confirm; evaluator assigned
     sarah = apply("sarah", 6)
+    sarah.sent_to_evaluator_at = _now()
     screen(sarah, ScreeningResult.SHORTLIST, 72, "Good Power BI; SQL to check in the interview.")
     _walk(session, sarah, [(AS.UNDER_REVIEW, rec, None), (AS.SHORTLISTED, rec, None),
                            (AS.INTERVIEW_SCHEDULED, coord, None)], sarah.submitted_at, report)
@@ -612,6 +614,7 @@ def _applications(session: Session, users: dict[str, User], cands: dict, posting
 
     # 6. Nour: interviewed, two evaluations, summary sent to HR, manager agrees; HR has to record the decision
     nour = apply("nour", 10)
+    nour.sent_to_evaluator_at = _now()
     screen(nour, ScreeningResult.SHORTLIST, 90, "6 years of finance reporting in banking; team lead experience.")
     screen(nour, ScreeningResult.SHORTLIST, 85, "Agree, strong profile.", reviewer=mgr)  # manager's input (advisory)
     start = (_now() - timedelta(days=4)).replace(hour=10, minute=0, second=0, microsecond=0)

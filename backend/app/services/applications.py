@@ -88,8 +88,8 @@ def can_view(session: Session, user: User, application: Application) -> bool:
         return profile is not None and profile.id == application.candidate_id
     if user.role == UserRole.MANAGER:
         return request_of(session, application).requested_by == user.id
-    if user.role == UserRole.INTERNAL_EVALUATOR:  # organises evaluations of shortlisted candidates
-        return application.status not in (S.SUBMITTED, S.UNDER_REVIEW, S.NEEDS_INFORMATION)
+    if user.role == UserRole.INTERNAL_EVALUATOR:  # organises evaluations of the candidates the recruiter sent
+        return application.sent_to_evaluator_at is not None
     if user.role == UserRole.OPERATIONAL_EVALUATOR:
         return _is_assigned_evaluator(session, user, application.id)
     return False
@@ -114,7 +114,7 @@ def visible_filter(session: Session, user: User):
             select(JobPosting.id).join(RecruitmentRequest, RecruitmentRequest.id == JobPosting.recruitment_request_id)
             .where(RecruitmentRequest.requested_by == user.id))
     if user.role == UserRole.INTERNAL_EVALUATOR:
-        return Application.status.not_in([S.SUBMITTED, S.UNDER_REVIEW, S.NEEDS_INFORMATION])
+        return Application.sent_to_evaluator_at.is_not(None)
     if user.role == UserRole.OPERATIONAL_EVALUATOR:
         return Application.id.in_(
             select(Interview.application_id).join(Evaluation, Evaluation.interview_id == Interview.id)

@@ -159,6 +159,7 @@ export interface CandidateApplication {
   postingId?: string;
   cvDocumentId?: string;
   backendStatus?: import('../api/types').BApplicationStatus;
+  sentToEvaluator?: boolean;
   aiScreening?: import('../api/types').AiScreening | null;
   informationRequest?: string | null;
   recruiterSummary?: string | null;

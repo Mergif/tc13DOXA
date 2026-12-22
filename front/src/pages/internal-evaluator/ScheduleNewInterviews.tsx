@@ -1,13 +1,14 @@
 import React from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, FileText } from 'lucide-react';
 import { useDoxa } from '../../context/DoxaContext';
 import { DoxaButton, DoxaCard, StatusBadge } from '../../components/ui';
 import { InterviewForm } from '../../components/InterviewForm';
 import * as B from '../../api/backend';
+import { errorMessage, openFile } from '../../api/client';
 
-/** Shortlisted candidates without an interview yet, and past interviews to close. */
+/** Candidates sent by the recruiter without an interview yet, and past interviews to close. */
 export const ScheduleNewInterviews: React.FC = () => {
-  const { candidates, interviews, act } = useDoxa();
+  const { candidates, interviews, act, showToast } = useDoxa();
 
   const planned = new Set(interviews.filter((i) => i.status !== 'cancelled').map((i) => i.applicationId));
   const toSchedule = candidates.filter((c) => c.backendStatus === 'shortlisted' && !planned.has(c.id));
@@ -25,6 +26,12 @@ export const ScheduleNewInterviews: React.FC = () => {
               <h4 className="text-[16px] font-bold">{c.candidateName}</h4>
               <StatusBadge status="approved" label="SHORTLISTED" />
               <span className="text-[13px] text-[#8a8a8a]">{c.jobTitle}</span>
+              {c.cvDocumentId && (
+                <DoxaButton size="sm" variant="outline"
+                  onClick={() => openFile(`/applications/${c.id}/documents/${c.cvDocumentId}`).catch((e) => showToast('Cannot open the CV', errorMessage(e), 'error'))}>
+                  <FileText className="w-4 h-4" /> CV
+                </DoxaButton>
+              )}
             </div>
             <InterviewForm candidate={c} />
           </DoxaCard>

@@ -360,6 +360,7 @@ DRAFT, PENDING_HR, HR_REFUSED, HR_APPROVED ──cancel──> CANCELLED
 | cv_document_id | UUID | NN | | Composite **FK (cv_document_id, candidate_id) → candidate_documents(id, candidate_id)** |
 | status | applicationstatus | NN | `SUBMITTED` | Current status (history in `application_status_history`) |
 | submitted_at | TIMESTAMPTZ | NN | now() | |
+| sent_to_evaluator_at | TIMESTAMPTZ | NULL | | When the recruiter sent the shortlisted candidate to the internal evaluator, who does not see the application before |
 | recruiter_summary | TEXT | NULL | | Step 8: recruiter's synthesis of reports, tests and evaluations against the job criteria. Required to forward to HR |
 | manager_decision | hiringdecision | NULL | | Step 9: the manager's position (SELECT / REJECT) |
 | manager_decision_by | UUID | NULL | | **FK → users.id** (manager) |
