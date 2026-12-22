@@ -50,6 +50,29 @@ services:
       - key: SMTP_HOST
         sync: false
 
+  # Frontend: static site (free, never sleeps). The Docker image in front/ is for docker-compose.yml.
+  - type: web
+    name: doxa-front
+    runtime: static
+    branch: integration-back-ai     # change to the branch you deploy from
+    rootDir: front
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    autoDeploy: true
+    routes:
+      - type: rewrite               # single-page app: every path serves index.html
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # The backend's real URL (see its Render page) + /api/v1. Not doxa-backend.onrender.com:
+      # that name belongs to another project, so Render adds a suffix to ours.
+      # Baked in at build time: redeploy the site after changing it. Then put this site's
+      # URL in the backend's FRONTEND_ORIGINS.
+      - key: VITE_API_BASE_URL
+        sync: false
+
   # AI service: needs ~2 GB RAM (plan "standard" or above, paid). Uncomment when ready,
   # then set the backend's AI_SERVICE_URL to its URL and the same AI_SERVICE_KEY on both.
   # - type: web
