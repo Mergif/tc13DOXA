@@ -73,7 +73,7 @@ separately: for example, a manager only sees applications to their own requests.
 | 3. Posting | Recruiter | Edits, approves or regenerates a version | First draft, prepared after HR's approval |
 | 4. Channels and publishing | Recruiter, HR Director | Plan submitted to HR, then published | Recommends channels and writes captions |
 | 5. Application | Candidate | Creates a profile, uploads a CV, applies | Reads and indexes the CV |
-| 6. Screening | Recruiter | Reviews, asks for information, shortlists or rejects | Ranks CVs and quotes its evidence |
+| 6. Screening | Recruiter | Reviews, asks for information, shortlists or rejects, then sends shortlisted candidates to the coordinator | Ranks CVs and quotes its evidence |
 | 7. Interviews | Coordinator, evaluators | Schedules, then evaluates against the rubric | |
 | 8. Summary | Recruiter | Forwards the evaluations to HR and the manager | |
 | 9. Decision | Manager, then HR Director | Both must agree, or HR plans another interview | |
@@ -229,7 +229,8 @@ Copy each `.env.example` to `.env`. Never commit the real values.
 - **Backend:** `render.yaml` deploys it to Render with Docker. The container runs
   `alembic upgrade head` before starting.
 - **AI service:** has a Dockerfile and needs about 2 GB of RAM. Its Render section is commented out.
-- **Front:** `npm run build` creates static files. No deployment is configured in this repository.
+- **Front:** `render.yaml` deploys it as a static site.
+- **Docker:** `docker-compose.yml` runs the three services together; see the [README](README.md).
 
 Run locally, with one terminal per service, after installing each part's dependencies:
 
