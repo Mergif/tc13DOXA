@@ -87,12 +87,14 @@ Decisions (2026-12-22, all "yes"; user has push rights on the front repo):
 Base URL `VITE_API_BASE_URL=http://localhost:8000/api/v1`; toasts show backend `detail`.
 
 ## Front checklist
-- [ ] B1 backend GET /jobs (+tests)
-- [ ] A1 src/api client + DTO types + mappers
-- [ ] A2 DoxaContext on real API (auth, requests, applications, interviews, notifications)
-- [ ] A3 manager assistant chat (page + floating)
-- [ ] A4 recruiter posting workspace + HR posting review
-- [ ] A5 candidate jobs page + CV upload + apply
-- [ ] A6 AI screening + CV search in recruiter screening / search pages
-- [ ] A7 hide unsupported menu items; `npm run build` clean; live test with local backend + seed
-- [ ] A8 commit + push front branch; commit plan
+- [x] B1 backend GET /jobs (+tests)
+- [x] A1 src/api client + DTO types + mappers
+- [x] A2 DoxaContext on real API (auth, requests, applications, interviews, notifications)
+- [x] A3 manager assistant chat (page + floating)
+- [x] A4 recruiter posting workspace + HR posting review
+- [x] A5 candidate jobs page + CV upload + apply
+- [x] A6 AI screening + CV search in recruiter screening / search pages
+- [x] A7 hide unsupported menu items; `npm run build` clean; live test with local backend + seed
+- [~] A8 front committed (4448b9b on integration-front-back-ai); push refused (403 for GitHub user Mergif): needs collaborator access or a fork
+
+Also done: rubric editor (manager), interview scheduling + completion (coordinator), evaluation form on the rubric, recruiter forward, sign-up page. Live check: local backend (local DB + local storage) + seed, front API calls all OK; AI calls fail cleanly without the AI service. Still to test: the AI flows with the real LLM key.
