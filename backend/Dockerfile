@@ -20,7 +20,7 @@ COPY alembic ./alembic
 COPY app ./app
 
 # Never run as root.
-RUN useradd --create-home --uid 10001 doxa && chown -R doxa /app
+RUN useradd --create-home --uid 10001 doxa && mkdir -p private_uploads && chown -R doxa /app
 USER doxa
 
 EXPOSE 8000

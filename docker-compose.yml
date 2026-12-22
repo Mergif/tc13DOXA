@@ -1,0 +1,45 @@
+# Whole Doxa stack:   docker compose up -d --build   then open http://localhost:8080
+# Secrets come from backend/.env and ai/.env (git-ignored). The database is Neon, as in those files.
+# Only the frontend is published; it proxies /api to the backend.
+name: doxa
+
+services:
+  front:
+    build: ./front
+    ports:
+      - "${DOXA_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      DEBUG: "false"
+      AI_SERVICE_URL: http://ai:8001
+      FRONTEND_ORIGINS: http://localhost:${DOXA_PORT:-8080}
+    volumes:
+      - uploads:/app/private_uploads     # only used when no S3 bucket is configured
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s                  # migrations run first
+    restart: unless-stopped
+
+  ai:
+    build: ./ai
+    env_file: ./ai/.env
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8001/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+    restart: unless-stopped
+
+volumes:
+  uploads:
