@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+:root {
+  --color-canvas: #ffffff;
+  --surface-subtle: #faf9f7;
+  --palette-white: #ffffff;
+  --palette-border: #e7e5e0;
+  --palette-text: #232220;
+  --palette-text-secondary: #6e6c67;
+  --palette-primary: #f5a25d;
+  --palette-peach: #fdebdd;
+  --palette-secondary: #a9b77e;
+  --palette-pending: #f6c957;
+  --palette-danger: #a82414;
+  --palette-danger-bg: #f9dcdc;
+  --palette-info: #135cb0;
+  --palette-info-bg: #dcebfd;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+
+  body {
+    font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: var(--color-canvas);
+    color: var(--palette-text);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    caret-color: var(--palette-primary);
+    margin: 0;
+  }
+
+  ::selection {
+    background-color: rgba(245, 162, 93, 0.24);
+    color: var(--palette-text);
+  }
+
+  a {
+    text-underline-offset: 3px;
+  }
+
+  input,
+  textarea,
+  select {
+    color: var(--palette-text);
+  }
+
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--palette-primary);
+    outline-offset: 2px;
+  }
+
+  input:focus,
+  textarea:focus,
+  select:focus {
+    outline: none;
+    border-color: var(--palette-primary);
+    box-shadow: 0 0 0 3px rgba(245, 162, 93, 0.16);
+  }
+}
+
+.font-display {
+  font-family: 'Krona One', sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.font-serif-sub {
+  font-family: 'Inika', serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #dedbd4;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #c5c1b8;
+}
