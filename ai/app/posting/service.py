@@ -252,30 +252,69 @@ def plan_channels(posting: JobPosting, request: JobRequest, forced: Optional[lis
             warnings.append(format_warning(source, signals))
 
     chain = llm.structured_chain(CHANNELS_PROMPT, structured_llm(ChannelsOutput, 0.5))
-    result = chain.invoke({
+    inputs = {
         "facts": wrap_untrusted("request_facts", facts),
         "posting": wrap_untrusted("posting", posting.full_text),
         "lines": wrap_untrusted("requirement_lines", lines),
-        "forced": ", ".join(forced) or "(none)",
-    })
-    out: ChannelsOutput = result["parsed"]
-    scrubbed_captions = []
-    for cap in out.captions:
-        hook, h_warn = scrub_prompt_leak(cap.hook, posting.language, _CHANNELS_PROMPT_MARKERS)
-        closing, c_warn = scrub_prompt_leak(cap.closing, posting.language, _CHANNELS_PROMPT_MARKERS)
-        warnings.extend(h_warn)
-        warnings.extend(c_warn)
-        scrubbed_captions.append(cap.model_copy(update={"hook": hook, "closing": closing}))
-    out = out.model_copy(update={"captions": scrubbed_captions})
+    }
+    result = chain.invoke({**inputs, "forced": ", ".join(forced) or "(none)"})
+    out: ChannelsOutput = _scrub_captions(result["parsed"], posting, warnings)
+    tokens = tokens_used(result.get("raw"))
     strategy_note, n_warn = scrub_prompt_leak(out.strategy_note.strip(), posting.language, _CHANNELS_PROMPT_MARKERS)
     warnings.extend(n_warn)
 
+    # The model sometimes recommends a channel but forgets its caption: ask once more for those only.
+    missing = _uncaptioned(out, forced)
+    if missing:
+        retry = chain.invoke({**inputs, "forced": ", ".join(missing)})
+        tokens += tokens_used(retry.get("raw"))
+        extra = [c for c in _scrub_captions(retry["parsed"], posting, warnings).captions if c.channel_id in missing]
+        out = out.model_copy(update={"captions": out.captions + extra})
+
     channels, guard_warnings = _guard_channels(out, forced, posting)
     warnings.extend(guard_warnings)
-    return ChannelPlan(channels, strategy_note, warnings, tokens_used(result.get("raw")))
+    return ChannelPlan(channels, strategy_note, warnings, tokens)
 
 
 _FIT_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+def _scrub_captions(out: ChannelsOutput, posting: JobPosting, warnings: list) -> ChannelsOutput:
+    scrubbed = []
+    for cap in out.captions:
+        hook, h_warn = scrub_prompt_leak(cap.hook, posting.language, _CHANNELS_PROMPT_MARKERS)
+        closing, c_warn = scrub_prompt_leak(cap.closing, posting.language, _CHANNELS_PROMPT_MARKERS)
+        warnings.extend(h_warn + c_warn)
+        scrubbed.append(cap.model_copy(update={"hook": hook, "closing": closing}))
+    return out.model_copy(update={"captions": scrubbed})
+
+
+def _recommended(out: ChannelsOutput, forced: list, fits: dict) -> list:
+    if forced:
+        return forced
+    recommended = [c for c in dict.fromkeys(out.recommended) if c in CHANNELS_BY_ID][:MAX_CAPTIONED]
+    if not recommended:  # model gave none: take the best fits
+        ranked = sorted(fits.values(), key=lambda f: _FIT_ORDER[f.fit])
+        recommended = [f.channel_id for f in ranked if f.fit != "low"][:2]
+    return recommended
+
+
+def _has_text(c: Caption) -> bool:
+    return bool(c.hook.strip() or c.closing.strip())
+
+
+def _uncaptioned(out: ChannelsOutput, forced: list) -> list:
+    fits = {f.channel_id: f for f in out.ranking if f.channel_id in CHANNELS_BY_ID}
+    done = {c.channel_id for c in out.captions if _has_text(c)}
+    return [c for c in _recommended(out, forced, fits) if c not in done]
+
+
+def fallback_caption(posting: JobPosting) -> Caption:
+    """Used only when the model gave no caption twice: built from the posting's own approved text."""
+    where = ", ".join(posting.locations)
+    hook = f"{posting.title}{f' ({where})' if where else ''}\n{posting.summary.strip()}"
+    closing = "Postulez sur notre page carrières." if posting.language == "fr" else "Apply on our careers page."
+    return Caption(channel_id="", hook=hook, highlight_ids=[], closing=closing)
 
 
 def _guard_channels(out: ChannelsOutput, forced: list, posting: JobPosting) -> tuple:
@@ -289,28 +328,25 @@ def _guard_channels(out: ChannelsOutput, forced: list, posting: JobPosting) -> t
         else:
             warnings.append(f"model proposed an unknown channel '{f.channel_id}' (ignored)")
 
-    if forced:
-        recommended = forced
-    else:
-        recommended = [c for c in dict.fromkeys(out.recommended) if c in CHANNELS_BY_ID][:MAX_CAPTIONED]
-        if not recommended:  # model gave none: take the best fits
-            ranked = sorted(fits.values(), key=lambda f: _FIT_ORDER[f.fit])
-            recommended = [f.channel_id for f in ranked if f.fit != "low"][:2]
+    recommended = _recommended(out, forced, fits)
 
     captions = {}
     for c in out.captions:
-        if c.channel_id in recommended and c.channel_id not in captions and (c.hook.strip() or c.closing.strip()):
+        if c.channel_id in recommended and c.channel_id not in captions and _has_text(c):
             text, caption_warnings = render_caption(c, posting)
             captions[c.channel_id] = text
             warnings.extend(caption_warnings)
+    for channel_id in recommended:
+        if channel_id not in captions:
+            text, _ = render_caption(fallback_caption(posting).model_copy(update={"channel_id": channel_id}), posting)
+            captions[channel_id] = text
+            warnings.append(f"the AI wrote no caption for '{channel_id}': a plain one was built from the posting, review it")
 
     advice = []
     for ch in CHANNELS:
         f = fits.get(ch.id)
         caption = captions.get(ch.id)
         is_rec = ch.id in recommended
-        if is_rec and not caption:
-            warnings.append(f"no caption for recommended channel '{ch.id}'")
         if caption and len(caption) > ch.max_chars:
             warnings.append(f"caption for '{ch.id}' is too long ({len(caption)} > {ch.max_chars} chars)")
         advice.append(ChannelAdvice(

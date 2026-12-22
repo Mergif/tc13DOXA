@@ -153,12 +153,25 @@ def test_unknown_channels_are_ignored_and_missing_ones_added(fake_llm):
 def test_forced_channels_and_caption_checks(fake_llm):
     posting, _, _ = build(draft_output())
     out = channels_output(recommended=["linkedin"], captions=[cap("ouedkniss", hook="x" * 600)])
-    fake = fake_llm([out], target=service)
+    fake = fake_llm([out, out], target=service)  # the retry for 'internal' brings no caption either
     plan = plan_channels(posting, nassim_request(), forced=["ouedkniss", "internal", "nope"])
     assert [c.channel_id for c in plan.channels if c.recommended] == ["internal", "ouedkniss"]  # catalog order, "nope" ignored
     assert any("too long" in w for w in plan.warnings)
-    assert any("no caption for recommended channel 'internal'" in w for w in plan.warnings)
-    assert "ouedkniss, internal" in fake.last_prompt.to_messages()[1].content
+    assert any("no caption for 'internal'" in w for w in plan.warnings)
+    internal = next(c for c in plan.channels if c.channel_id == "internal")
+    assert internal.caption and posting.title in internal.caption  # plain fallback from the posting
+    assert "internal" in fake.last_prompt.to_messages()[1].content  # the retry asked for it
+
+
+def test_missing_caption_is_asked_again(fake_llm):
+    posting, _, _ = build(draft_output())
+    first = channels_output(recommended=["linkedin", "ouedkniss"], captions=[cap("linkedin")])
+    retry = channels_output(recommended=["ouedkniss"], captions=[cap("ouedkniss", hook="Rejoignez-nous à Alger")])
+    fake_llm([first, retry], target=service)
+    plan = plan_channels(posting, nassim_request())
+    ouedkniss = next(c for c in plan.channels if c.channel_id == "ouedkniss")
+    assert ouedkniss.caption.startswith("Rejoignez-nous à Alger")
+    assert not any("no caption" in w for w in plan.warnings)
 
 
 def test_caption_bullets_come_from_the_posting(fake_llm):
@@ -184,9 +197,11 @@ def test_caption_bullets_come_from_the_posting(fake_llm):
 
 def test_recommended_capped_at_three(fake_llm):
     posting, _, _ = build(draft_output())
-    fake_llm([channels_output(recommended=[c.id for c in CHANNELS])], target=service)
+    every = channels_output(recommended=[c.id for c in CHANNELS])
+    fake_llm([every, every], target=service)  # no caption given: one retry, then the plain fallback
     plan = plan_channels(posting, nassim_request())
     assert sum(c.recommended for c in plan.channels) == 3
+    assert all(c.caption for c in plan.channels if c.recommended)
 
 
 # ---------------- HTTP ----------------
