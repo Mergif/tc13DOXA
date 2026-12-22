@@ -83,7 +83,7 @@ interface DoxaContextValue {
     languages: string[];
     skills: SkillRequirement[];
     evaluationConditions?: string;
-  }) => Promise<void>;
+  }) => Promise<boolean>; // false = not saved (the error was shown)
   updateRequest: (id: string, patch: Partial<RecruitmentRequest>, changeSummary: string) => void;
   drhReviewRequest: (id: string, decision: 'approved' | 'clarification_needed' | 'rejected', note: string) => Promise<void>;
   approveSearchStrategy: (id: string, channels: string[], externalFirm?: string, notes?: string) => void;
@@ -435,7 +435,7 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // ---- Requests
   const createRequest: DoxaContextValue['createRequest'] = async (data) => {
-    await act(
+    const created = await act(
       () =>
         B.requests.create({
           title: data.title,
@@ -451,6 +451,7 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       'Request submitted',
       'The HR Director has been notified.'
     );
+    return created !== undefined;
   };
 
   const updateRequest = () => unsupported('Editing a submitted request');

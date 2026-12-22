@@ -8,8 +8,10 @@ from sqlmodel import select
 from app.integrations.ai_client import AIClient, get_ai_client
 from app.services import ai_jobs, request_assistant
 from app.services.ai_jobs import JobRunnerDep
+from app.services.notifications import notify, users_with_role
 
 from app.core.dependencies import CurrentUser, SessionDep, require_permission
+from app.models.enums import NotificationType
 from app.models.recruitment import RecruitmentRequest, RecruitmentRequestStatus
 from app.models.user import Permission, User, UserRole
 from app.schemas.recruitment import (
@@ -126,6 +128,10 @@ def create_request(
         status=RecruitmentRequestStatus.PENDING,
     )
     session.add(request)
+    session.flush()  # the notification refers to the request
+    notify(session, users_with_role(session, UserRole.HR_DIRECTOR), NotificationType.REQUEST_SUBMITTED,
+           "Recruitment request submitted", f"{user.full_name} submitted '{request.title}'.",
+           recruitment_request_id=request.id)
     session.commit()
     session.refresh(request)
     return request

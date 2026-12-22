@@ -23,22 +23,32 @@ export const CreateRequestModal: React.FC<Props> = ({ open, onClose }) => {
   const [skills, setSkills] = useState<SkillRequirement[]>([]);
   const [responsibilities, setResponsibilities] = useState('');
   const duties = responsibilities.split('\n').map((s) => s.replace(/^[-•*]\s*/, '').trim()).filter(Boolean);
-  const complete = duties.length > 0 && skills.some((s) => s.category === 'essential');
   const [newSkillName, setNewSkillName] = useState('');
   const [newSkillCat, setNewSkillCat] = useState<'essential' | 'trainable'>('essential');
+  const [submitting, setSubmitting] = useState(false);
+
+  // A skill typed but not added yet still counts.
+  const typedSkill = (): SkillRequirement[] =>
+    newSkillName.trim()
+      ? [
+          {
+            id: `sk-${Date.now()}`,
+            name: newSkillName.trim(),
+            category: newSkillCat,
+            level: newSkillCat === 'essential' ? 'Advanced' : 'Beginner',
+            weight: newSkillCat === 'essential' ? 5 : 2,
+          },
+        ]
+      : [];
+  const allSkills = [...skills, ...typedSkill()];
+  const missing = [
+    !duties.length && 'at least one responsibility',
+    !allSkills.some((s) => s.category === 'essential') && 'at least one essential skill',
+  ].filter(Boolean);
 
   const addSkill = () => {
     if (!newSkillName.trim()) return;
-    setSkills((prev) => [
-      ...prev,
-      {
-        id: `sk-${Date.now()}`,
-        name: newSkillName.trim(),
-        category: newSkillCat,
-        level: newSkillCat === 'essential' ? 'Advanced' : 'Beginner',
-        weight: newSkillCat === 'essential' ? 5 : 2,
-      },
-    ]);
+    setSkills(allSkills);
     setNewSkillName('');
   };
 
@@ -52,7 +62,7 @@ export const CreateRequestModal: React.FC<Props> = ({ open, onClose }) => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!complete) return;
+    if (missing.length || submitting) return;
     const payload = {
       title,
       department,
@@ -64,10 +74,20 @@ export const CreateRequestModal: React.FC<Props> = ({ open, onClose }) => {
       responsibilities: duties,
       minExperienceYears: minExp,
       languages: [],
-      skills,
+      skills: allSkills,
       evaluationConditions: evaluationConditions.trim() || undefined,
     };
-    createRequest(payload);
+    setSubmitting(true);
+    const saved = await createRequest(payload);
+    setSubmitting(false);
+    if (!saved) return; // keep the form open: nothing typed is lost
+    // The next request must not inherit this one's content (above all the evaluators' conditions).
+    setTitle('');
+    setReason('');
+    setResponsibilities('');
+    setEvaluationConditions('');
+    setSkills([]);
+    setNewSkillName('');
     onClose();
   };
 
@@ -248,11 +268,16 @@ export const CreateRequestModal: React.FC<Props> = ({ open, onClose }) => {
           </div>
         </div>
 
+        {missing.length > 0 && (
+          <p className="text-[12px] text-[#9b5a12] text-right">To submit, add {missing.join(' and ')}.</p>
+        )}
         <div className="flex justify-end gap-2 pt-2">
           <DoxaButton type="button" variant="outline" onClick={onClose}>
             Cancel
           </DoxaButton>
-          <DoxaButton type="submit" disabled={!complete}>Submit to RH</DoxaButton>
+          <DoxaButton type="submit" disabled={missing.length > 0 || submitting}>
+            {submitting ? 'Submitting…' : 'Submit to RH'}
+          </DoxaButton>
         </div>
       </form>
     </ModalDialog>

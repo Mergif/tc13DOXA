@@ -368,6 +368,8 @@ def test_evaluation_conditions_are_only_for_the_author_and_evaluators(client, as
         "required_skills": [{"name": "SQL"}], "department": "IT", "number_of_positions": 1,
         "evaluation_conditions": "Test SQL live"})
     assert r.status_code == 201 and r.json()["evaluation_conditions"] == "Test SQL live"
+    notes = client.get(f"{API}/notifications/me", headers=staff["hrd"]).json()
+    assert [n["notification_type"] for n in notes if n["recruitment_request_id"] == r.json()["id"]] == ["request_submitted"]
     url = f"{API}/recruitment/requests"
     for who, expected in (("manager", "Test SQL live"), ("recruiter", None), ("hrd", None)):
         listed = next(x for x in client.get(url, headers=staff[who]).json() if x["id"] == r.json()["id"])
@@ -384,6 +386,9 @@ def test_evaluation_conditions_are_only_for_the_author_and_evaluators(client, as
     for h, expected in ((staff["coordinator"], "Ask about teamwork"), (evaluator_h, "Ask about teamwork"),
                         (staff["recruiter"], None), (staff["hrd"], None), (headers, None)):
         assert client.get(f"{API}/interviews/{interview['id']}", headers=h).json()["evaluation_conditions"] == expected
+    # The evaluator's pages read the list, not the single interview.
+    mine = client.get(f"{API}/interviews/me", headers=evaluator_h).json()
+    assert [i["evaluation_conditions"] for i in mine if i["id"] == interview["id"]] == ["Ask about teamwork"]
 
 
 def test_information_request_reaches_the_candidate_and_back(client, as_, posting, staff):

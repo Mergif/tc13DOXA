@@ -98,7 +98,9 @@ def test_department_needed_when_profile_has_none(client, ai, manager):
     client.post(f"{REQ}/{draft['id']}/assistant", json={"message": "ok"}, headers=headers)
     r = client.post(f"{REQ}/{draft['id']}/submit", json={"reason": "replacement"}, headers=headers)
     assert r.status_code == 422 and "department" in r.json()["detail"]
-    r = client.post(f"{REQ}/{draft['id']}/submit", json={"reason": "replacement", "department": "IT"}, headers=headers)
+    r = client.post(f"{REQ}/{draft['id']}/submit", json={
+        "reason": "replacement", "department": "IT", "evaluation_conditions": " Test SQL live "}, headers=headers)
+    assert r.json()["evaluation_conditions"] == "Test SQL live"
     assert r.status_code == 200 and r.json()["department"] == "IT"
 
 
