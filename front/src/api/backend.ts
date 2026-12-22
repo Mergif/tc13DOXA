@@ -44,6 +44,7 @@ export const requests = {
     department: string;
     number_of_positions: number;
     job_request?: JobRequestDraft;
+    evaluation_conditions?: string;
   }) => api<BRequest>(R, 'POST', { json: data }),
   approve: (id: string, comment?: string) => api<BRequest>(`${R}/${id}/approve`, 'POST', { json: { comment } }),
   reject: (id: string, comment: string) => api<BRequest>(`${R}/${id}/reject`, 'POST', { json: { comment } }),
@@ -51,8 +52,10 @@ export const requests = {
   // AI request assistant
   startChat: (message: string) => api<BRequest>(`${R}/assistant`, 'POST', { json: { message } }),
   chat: (id: string, message: string) => api<BRequest>(`${R}/${id}/assistant`, 'POST', { json: { message } }),
-  submit: (id: string, reason: RequestReasonCode, department?: string) =>
-    api<BRequest>(`${R}/${id}/submit`, 'POST', { json: { reason, department: department || null } }),
+  submit: (id: string, reason: RequestReasonCode, department?: string, evaluationConditions?: string) =>
+    api<BRequest>(`${R}/${id}/submit`, 'POST', {
+      json: { reason, department: department || null, evaluation_conditions: evaluationConditions ?? null },
+    }),
   discard: (id: string) => api<void>(`${R}/${id}`, 'DELETE'),
 };
 
@@ -117,6 +120,14 @@ export const applications = {
   review: (id: string, result: 'shortlist' | 'reject' | 'needs_information', comments?: string, score?: number) =>
     api(`/applications/${id}/reviews`, 'POST', { json: { result, comments, score } }),
   shortlist: (id: string, comment?: string) => api(`/applications/${id}/shortlist`, 'POST', { json: { comment } }),
+  requestInformation: (id: string, reason: string) => api(`/applications/${id}/request-information`, 'POST', { json: { reason } }),
+  documents: async (id: string) => (await api<{ documents: BDocument[] }>(`/applications/${id}`)).documents,
+  uploadDocument: (id: string, file: File, documentType: string) => {
+    const data = new FormData();
+    data.append('file', file);
+    data.append('document_type', documentType);
+    return api<BDocument>(`/applications/me/${id}/documents`, 'POST', { formData: data });
+  },
   reject: (id: string, reason: string) => api(`/applications/${id}/reject`, 'POST', { json: { reason } }),
   evaluationSummary: (id: string) =>
     api<{ application_id: string; evaluation_count: number; average_score: number | null; evaluations: BEvaluation[] }>(
@@ -144,12 +155,17 @@ export const interviews = {
   }) => api<BInterview>('/interviews', 'POST', { json: data }),
   confirm: (id: string) => api<BInterview>(`/interviews/${id}/confirm`, 'POST'),
   complete: (id: string) => api<BInterview>(`/interviews/${id}/complete`, 'POST'),
-  assignEvaluators: (id: string, evaluatorIds: string[]) =>
-    api<BInterview>(`/interviews/${id}/evaluators`, 'POST', { json: { evaluator_ids: evaluatorIds } }),
+  /** Exactly these evaluators, same slot. */
+  replaceEvaluators: (id: string, evaluatorIds: string[]) =>
+    api<BInterview>(`/interviews/${id}/evaluators`, 'PUT', { json: { evaluator_ids: evaluatorIds } }),
+  unavailable: (id: string, reason: string, proposedSlot?: string) =>
+    api<void>(`/interviews/${id}/unavailable`, 'POST', { json: { reason, proposed_slot: proposedSlot || null } }),
   requestReschedule: (id: string, reason: string) =>
     api<BInterview>(`/interviews/${id}/request-reschedule`, 'POST', { json: { reason } }),
-  reschedule: (id: string, startsAt: string, endsAt: string, comment?: string) =>
-    api<BInterview>(`/interviews/${id}/reschedule`, 'POST', { json: { starts_at: startsAt, ends_at: endsAt, comment } }),
+  reschedule: (id: string, startsAt: string, endsAt: string, evaluatorIds?: string[]) =>
+    api<BInterview>(`/interviews/${id}/reschedule`, 'POST', {
+      json: { starts_at: startsAt, ends_at: endsAt, evaluator_ids: evaluatorIds?.length ? evaluatorIds : null },
+    }),
 };
 
 export interface Rubric {

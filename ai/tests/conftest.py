@@ -1,3 +1,9 @@
+import os
+
+# Set before the app loads ai/.env (which never overrides them): the tests must not depend on a local service key.
+os.environ["AI_SERVICE_KEY"] = ""
+os.environ["AI_REQUIRE_KEY"] = "false"
+
 import pytest
 from pydantic import BaseModel
 from langchain_core.messages import AIMessage

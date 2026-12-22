@@ -76,7 +76,7 @@ export async function api<T>(path: string, method = 'GET', body: Body = {}): Pro
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    if (res.status === 401 && token && onUnauthorized) onUnauthorized();
+    if (res.status === 401 && token === getAuthToken() && token && onUnauthorized) onUnauthorized();
     throw new ApiError(res.status, readableDetail(data, `${res.status} ${res.statusText}`));
   }
   return data as T;

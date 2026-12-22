@@ -22,7 +22,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.integrations.ai_client import AIClient
-from app.integrations.ai_schemas import JobRequest, PostingContent, Terms
+from app.integrations.ai_schemas import (
+    JobRequest,
+    PostingContent,
+    Requirement,
+    RequirementCategory,
+    RequirementLevel,
+    Responsibility,
+    Terms,
+)
 from app.models.base import utcnow
 from app.models.enums import DocumentType, JobPostingStatus, PostingVersionSource
 from app.models.job import EDITABLE_POSTING_STATUSES, JobPosting, JobPostingVersion
@@ -101,12 +109,29 @@ def get_version(session: Session, posting: JobPosting, version_id: uuid.UUID) ->
 # --------------------------------------------------------------------------- #
 # Creating a posting
 # --------------------------------------------------------------------------- #
-def _job_request_of(request: RecruitmentRequest) -> JobRequest:
+def _job_request_from_form(request: RecruitmentRequest) -> JobRequest:
+    """A request written with the classic form, in the AI service's format. Nothing is invented: the
+    form columns hold no city, so ``positions`` stays empty and the posting reports "no location"."""
+    lines = [line.strip().lstrip("-•*").strip() for line in (request.responsibilities or "").splitlines()]
+    return JobRequest(
+        title=request.title,
+        reason=request.description or "",
+        responsibilities=[
+            Responsibility(id=f"r{i}", text=text) for i, text in enumerate(filter(None, lines), start=1)
+        ],
+        requirements=[
+            Requirement(
+                id=f"q{i}", label=skill["name"], category=RequirementCategory.skill, reason="",
+                level=RequirementLevel.MUST_HAVE if skill.get("essential", True) else RequirementLevel.TEACHABLE,
+            )
+            for i, skill in enumerate(request.required_skills or [], start=1)
+        ],
+    )
+
+
+def job_request_of(request: RecruitmentRequest) -> JobRequest:
     if request.job_request is None:
-        raise Unprocessable(
-            "This recruitment request has no structured job request (job_request), which the AI service "
-            "needs to write the posting. It is filled when the request is created with the AI request assistant."
-        )
+        return _job_request_from_form(request)
     try:
         return JobRequest.model_validate(request.job_request)
     except ValidationError as exc:
@@ -121,7 +146,7 @@ def create_posting(
         raise NotFound("Recruitment request not found")
     if request.status != RecruitmentRequestStatus.APPROVED:
         raise Conflict(f"A posting needs an approved recruitment request (this one is {request.status.value})")
-    _job_request_of(request)
+    job_request_of(request)
     active = session.exec(
         select(JobPosting.id).where(
             JobPosting.recruitment_request_id == request.id,
@@ -162,7 +187,7 @@ def _prepare(session: Session, posting: JobPosting) -> JobRequest:
     """Step 1 checks shared by every AI action. Returns the request to send to the AI."""
     _require_editable(posting)
     request = session.get(RecruitmentRequest, posting.recruitment_request_id)
-    return _job_request_of(request)
+    return job_request_of(request)
 
 
 def _base_version(session: Session, posting: JobPosting, base_version_id: uuid.UUID | None) -> JobPostingVersion | None:

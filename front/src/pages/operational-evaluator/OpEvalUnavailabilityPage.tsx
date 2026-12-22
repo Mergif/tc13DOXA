@@ -4,12 +4,13 @@ import { useDoxa } from '../../context/DoxaContext';
 import { DoxaButton, DoxaCard, PageHeader } from '../../components/ui';
 
 export const OpEvalUnavailabilityPage: React.FC = () => {
-  const { declareUnavailability } = useDoxa();
+  const { interviews, declareUnavailability } = useDoxa();
   const [unavailDate, setUnavailDate] = useState('2026-12-22');
   const [unavailReason, setUnavailReason] = useState('Emergency client site visit');
 
   const handleSubmit = async () => {
-    declareUnavailability(unavailDate, unavailReason);
+    const planned = interviews.filter((i) => i.date === unavailDate && ['scheduled', 'confirmed', 'reschedule_requested'].includes(i.status));
+    for (const i of planned) await declareUnavailability(i.id, unavailReason);
   };
 
   return (

@@ -83,6 +83,11 @@ export const OpEvalRubricPage: React.FC = () => {
                     {interview ? ` · interview ${interview.date} ${interview.time} (${interview.status})` : ''}
                   </p>
                 </div>
+                {interview?.evaluationConditions && (
+                  <div className="p-3 rounded-[10px] bg-[#fdebdd]/70 border border-[#f5a25d]/40 text-[13px]">
+                    <strong>Manager's evaluation conditions:</strong> {interview.evaluationConditions}
+                  </div>
+                )}
                 {interview && interview.status !== 'completed' && (
                   <div className="p-3 rounded-[10px] bg-[#fff6e8] border border-[#f5d4a8] text-[13px]">
                     The interview must be marked as completed by the coordinator before you can submit.

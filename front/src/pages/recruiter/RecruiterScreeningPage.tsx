@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
-import { CheckCircle2, FileText, Loader2, Search, Sparkles, XCircle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, FileText, HelpCircle, Loader2, Search, Sparkles, XCircle } from 'lucide-react';
 import { useDoxa } from '../../context/DoxaContext';
 import { DoxaButton, DoxaCard, ModalDialog, PageHeader, StatusBadge } from '../../components/ui';
 import { CandidateApplication } from '../../types/doxa';
 import * as B from '../../api/backend';
 import { errorMessage, openFile } from '../../api/client';
-import type { SearchResult } from '../../api/types';
+import type { BDocument, SearchResult } from '../../api/types';
 
 const SUGGESTION = {
   shortlist: { label: 'AI: SHORTLIST', badge: 'approved' },
@@ -69,10 +69,56 @@ const AiPanel: React.FC<{ c: CandidateApplication }> = ({ c }) => {
   );
 };
 
+/** Files the candidate sent after "Ask for information". Reloaded with the page data. */
+const SentDocuments: React.FC<{ c: CandidateApplication }> = ({ c }) => {
+  const { showToast } = useDoxa();
+  const [docs, setDocs] = useState<BDocument[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let alive = true;
+B.applications
+      .documents(c.id)
+      .then((d) => {
+        if (!alive) return;
+        setDocs(d.filter((x) => x.application_id === c.id));
+        setFailed(false);
+      })
+      .catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+    };
+  }, [c, attempt]);
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[13px]">
+      <strong>Information requested.</strong>
+      {failed && (
+        <>
+          <span className="text-[#a82414]">The documents could not be loaded.</span>
+          <DoxaButton size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>Try again</DoxaButton>
+        </>
+      )}
+      {!docs && !failed && <span className="text-[#8a8a8a]">Loading the documents…</span>}
+      {docs?.length === 0 && <span className="text-[#8a8a8a]">The candidate has not sent a document yet.</span>}
+      {docs?.map((d) => (
+        <DoxaButton key={d.id} size="sm" variant="outline"
+          onClick={() => openFile(`/applications/${c.id}/documents/${d.id}`).catch((e) => showToast('Cannot open the file', errorMessage(e), 'error'))}>
+          <FileText className="w-4 h-4" /> {d.original_filename}
+        </DoxaButton>
+      ))}
+    </div>
+  );
+};
+
 export const RecruiterScreeningPage: React.FC = () => {
   const { candidates, postings, screenCandidate, act, showToast } = useDoxa();
-  const [rejectModalCand, setRejectModalCand] = useState<CandidateApplication | null>(null);
-  const [rejectReason, setRejectReason] = useState('');
+  const [decision, setDecision] = useState<{ cand: CandidateApplication; action: 'shortlist' | 'reject' } | null>(null);
+  const [reason, setReason] = useState('');
+  const [score, setScore] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [asking, setAsking] = useState<CandidateApplication | null>(null);
+  const [ask, setAsk] = useState('');
+  const rejecting = decision?.action === 'reject';
   const [postingFilter, setPostingFilter] = useState<string>('all');
   const [question, setQuestion] = useState('');
   const [searching, setSearching] = useState(false);
@@ -105,11 +151,34 @@ export const RecruiterScreeningPage: React.FC = () => {
   const openCv = (c: CandidateApplication) =>
     c.cvDocumentId && openFile(`/applications/${c.id}/documents/${c.cvDocumentId}`).catch((e) => showToast('Cannot open the CV', errorMessage(e), 'error'));
 
-  const handleRejectSubmit = async (e: React.FormEvent) => {
+  const openDecision = (cand: CandidateApplication, action: 'shortlist' | 'reject') => {
+    const ai = cand.aiScreening?.screening;
+    setScore(ai ? String(Math.round(ai.score * 100)) : ''); // a starting point: the recruiter confirms it
+    setReason(action === 'reject' && ai?.suggestion === 'not_a_fit' ? ai.reason ?? '' : '');
+    setDecision({ cand, action });
+  };
+
+  const submitQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rejectReason.trim() || !rejectModalCand) return;
-    await screenCandidate(rejectModalCand.id, 'reject', rejectReason.trim());
-    setRejectModalCand(null);
+    if (!asking || saving || ask.trim().length < 3) return;
+    setSaving(true);
+    const done = await act(async () => {
+      await B.applications.requestInformation(asking.id, ask.trim());
+      return true;
+    }, 'Information requested', 'The candidate has been notified.');
+    setSaving(false);
+    if (done) setAsking(null);
+  };
+
+  const submitDecision = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!decision || saving || score === '' || (rejecting && reason.trim().length < 3)) return;
+    setSaving(true);
+    try {
+      if (await screenCandidate(decision.cand.id, decision.action, Number(score), reason.trim() || undefined)) setDecision(null);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -203,21 +272,24 @@ export const RecruiterScreeningPage: React.FC = () => {
                   <DoxaButton size="sm" variant="outline" onClick={() => openCv(c)} disabled={!c.cvDocumentId}>
                     <FileText className="w-4 h-4" /> CV
                   </DoxaButton>
-                  <DoxaButton size="sm" variant="secondary" onClick={() => screenCandidate(c.id, 'shortlist')}>
+                  {c.backendStatus !== 'needs_information' && (
+                    <DoxaButton size="sm" variant="outline" onClick={() => { setAsk(''); setAsking(c); }}>
+                      <HelpCircle className="w-4 h-4" /> Ask for information
+                    </DoxaButton>
+                  )}
+                  <DoxaButton size="sm" variant="secondary" onClick={() => openDecision(c, 'shortlist')}>
                     <CheckCircle2 className="w-4 h-4" /> Shortlist
                   </DoxaButton>
                   <DoxaButton
                     size="sm"
                     variant="danger"
-                    onClick={() => {
-                      setRejectModalCand(c);
-                      setRejectReason(c.aiScreening?.screening?.suggestion === 'not_a_fit' ? c.aiScreening.screening.reason : '');
-                    }}
+                    onClick={() => openDecision(c, 'reject')}
                   >
                     <XCircle className="w-4 h-4" /> Reject
                   </DoxaButton>
                 </div>
               </div>
+              {c.backendStatus === 'needs_information' && <SentDocuments c={c} />}
               <AiPanel c={c} />
             </DoxaCard>
           ))
@@ -225,40 +297,80 @@ export const RecruiterScreeningPage: React.FC = () => {
       </div>
 
       <ModalDialog
-        open={!!rejectModalCand}
-        onClose={() => setRejectModalCand(null)}
-        title={`Reject ${rejectModalCand?.candidateName ?? ''}`}
-        subtitle="A rejection reason is mandatory for audit & candidate transparency."
+        open={!!asking}
+        onClose={() => setAsking(null)}
+        title={`Ask ${asking?.candidateName ?? ''} for information`}
+        subtitle="The candidate sees your message and can send documents on this application."
       >
-        <form onSubmit={handleRejectSubmit} className="space-y-4">
+        <form onSubmit={submitQuestion} className="space-y-4">
+          <textarea
+            rows={3}
+            value={ask}
+            onChange={(e) => setAsk(e.target.value)}
+            placeholder="e.g. Please send a copy of your diploma."
+            className="w-full p-3 rounded-[10px] border border-[#eeeeee] text-[13px]"
+            required
+            minLength={3}
+            maxLength={2000}
+          />
+          <div className="flex justify-end gap-2">
+            <DoxaButton type="button" variant="outline" onClick={() => setAsking(null)}>Cancel</DoxaButton>
+            <DoxaButton type="submit" disabled={saving}>Send to the candidate</DoxaButton>
+          </div>
+        </form>
+      </ModalDialog>
+
+      <ModalDialog
+        open={!!decision}
+        onClose={() => setDecision(null)}
+        title={`${rejecting ? 'Reject' : 'Shortlist'} ${decision?.cand.candidateName ?? ''}`}
+        subtitle={rejecting ? 'A score and a reason are mandatory for audit & candidate transparency.' : 'Your score is saved with the screening review.'}
+      >
+        <form onSubmit={submitDecision} className="space-y-4">
           <div>
-            <label className="block text-[13px] font-semibold mb-1">Mandatory Rejection Reason *</label>
-            <select
+            <label className="block text-[13px] font-semibold mb-1">Your score (0-100) *</label>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={1}
+              required
+              value={score}
+              onChange={(e) => setScore(e.target.value)}
+              className="w-full h-[40px] px-3 rounded-[10px] border border-[#eeeeee] text-[13px]"
+            />
+            {decision?.cand.aiScreening?.screening && (
+              <p className="text-[12px] text-[#8a8a8a] mt-1">Pre-filled with the AI match: change it if you disagree.</p>
+            )}
+          </div>
+          <div>
+            <label className="block text-[13px] font-semibold mb-1">{rejecting ? 'Mandatory Rejection Reason *' : 'Comment (optional)'}</label>
+            {rejecting && <select
               value=""
-              onChange={(e) => e.target.value && setRejectReason(e.target.value)}
+              onChange={(e) => e.target.value && setReason(e.target.value)}
               className="w-full h-[40px] px-3 rounded-[10px] border border-[#eeeeee] text-[13px] mb-2"
             >
               <option value="">Select a standard reason...</option>
               <option value="Missing essential day-1 requirement">Missing essential day-1 requirement</option>
               <option value="Insufficient relevant experience">Insufficient relevant experience</option>
               <option value="Profile does not match the position">Profile does not match the position</option>
-            </select>
+            </select>}
             <textarea
               rows={3}
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="Or enter a detailed reason..."
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder={rejecting ? 'Or enter a detailed reason...' : 'Why this candidate stands out...'}
               className="w-full p-3 rounded-[10px] border border-[#eeeeee] text-[13px]"
-              required
-              minLength={3}
+              required={rejecting}
+              minLength={rejecting ? 3 : undefined}
             />
           </div>
           <div className="flex justify-end gap-2">
-            <DoxaButton type="button" variant="outline" onClick={() => setRejectModalCand(null)}>
+            <DoxaButton type="button" variant="outline" onClick={() => setDecision(null)}>
               Cancel
             </DoxaButton>
-            <DoxaButton type="submit" variant="danger">
-              Confirm Rejection
+            <DoxaButton type="submit" variant={rejecting ? 'danger' : 'secondary'} disabled={saving}>
+              {rejecting ? 'Confirm Rejection' : 'Confirm Shortlist'}
             </DoxaButton>
           </div>
         </form>

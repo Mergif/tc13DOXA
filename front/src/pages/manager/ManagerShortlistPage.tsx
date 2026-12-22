@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { useDoxa } from '../../context/DoxaContext';
+import { EvaluationList } from '../../components/EvaluationList';
+import { useEvaluationSummaries } from '../../api/useEvaluationSummaries';
 import { DoxaButton, DoxaCard, PageHeader, StatusBadge } from '../../components/ui';
 
 export const ManagerShortlistPage: React.FC = () => {
@@ -11,7 +13,8 @@ export const ManagerShortlistPage: React.FC = () => {
   // Candidates the recruiter sent for decision, on which I have not given my position yet.
   const shortlistedCandidates = candidates.filter((c) => c.backendStatus === 'pending_decision' && !c.managerOpinion);
   const activeCand =
-    candidates.find((c) => c.id === selectedCandidateId) ?? shortlistedCandidates[0];
+    shortlistedCandidates.find((c) => c.id === selectedCandidateId) ?? shortlistedCandidates[0];
+  const evals = useEvaluationSummaries(shortlistedCandidates.map((c) => c.id));
 
   return (
     <div>
@@ -63,29 +66,7 @@ export const ManagerShortlistPage: React.FC = () => {
 
               <div>
                 <h4 className="text-[14px] font-bold mb-2">Standardized Evaluator Rubrics</h4>
-                {activeCand.evaluations.length === 0 ? (
-                  <p className="text-[13px] text-[#8a8a8a]">No evaluator rubrics submitted yet.</p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {activeCand.evaluations.map((ev) => (
-                      <div key={ev.id} className="p-3.5 rounded-[12px] border border-[#eeeeee] space-y-2">
-                        <div className="flex justify-between items-center">
-                          <span className="font-semibold text-[13px]">
-                            {ev.evaluatorName} ({ev.evaluatorRole})
-                          </span>
-                          <StatusBadge
-                            status="approved"
-                            label={`${ev.overallScore}/5 · ${ev.recommendation}`}
-                          />
-                        </div>
-                        <p className="text-[12px] text-[#8a8a8a]">
-                          Skills assessed: {ev.assignedSkills.join(', ')}
-                        </p>
-                        <p className="text-[13px]">{ev.observations}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <EvaluationList summary={evals[activeCand.id]} />
               </div>
 
               <div className="pt-2 border-t border-[#eeeeee] space-y-3">

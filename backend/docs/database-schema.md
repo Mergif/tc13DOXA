@@ -217,6 +217,7 @@ Status workflows and who may trigger each transition are in [database-design-dec
 | responsibilities | TEXT | NN | | **new** – job responsibilities (spec step 1) |
 | required_skills | JSONB | NN | | **new** – `[{"name": "SQL", "essential": true}, {"name": "Power BI", "essential": false}]` – `essential = false` means "can be acquired after hiring" |
 | job_request | JSONB | NULL | | **added 2026-12-21** – the structured request in the AI service's `JobRequest` format (requirements with level MUST_HAVE / TEACHABLE / NICE_TO_HAVE and reason, positions per city, deadline). Required to start a job posting. CHECK: an object |
+| evaluation_conditions | TEXT | NULL | | **added 2026-12-22** – the manager's instructions to the evaluators. Returned only to the author of the request and, through interviews, to the coordinator and evaluators; hidden from the recruiter, HR and the candidate |
 | department | VARCHAR(100) | NN | | |
 | number_of_positions | INTEGER | NN | | CHECK `> 0` *(exists)* |
 | requested_by | UUID | NN | | **FK → users.id** (manager), indexed |

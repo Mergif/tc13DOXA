@@ -16,7 +16,8 @@ Be strict about evidence: a skill only listed, or a short course, is weaker than
 If the question has several conditions (e.g. a tool AND a sector), a candidate matches only if both are shown.
 
 answer: 2 or 3 sentences answering the recruiter's question overall (how many candidates match, the best ones, the
-main caveat). Write it in {{language}}. Refer to candidates by their id (e.g. CV-0012), never invent names.
+main caveat). Write it in {{language}}. Refer to candidates by their id, copied
+exactly and in full from the CANDIDATES list (the text before the colon); never shorten it, never invent an id or a name.
 
 Answer by calling the SearchOutput tool."""
 

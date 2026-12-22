@@ -26,12 +26,13 @@ export const RequestAssistantChat: React.FC<{ compact?: boolean }> = ({ compact 
   const [pending, setPending] = useState<string | null>(null); // message being answered
   const [reason, setReason] = useState<RequestReasonCode>('new_position');
   const [department, setDepartment] = useState(currentUser.department);
+  const [conditions, setConditions] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
 
   // Chats in progress: my drafts, and my requests HR sent back for clarification.
   const open = requests.filter(
-    (r) => r.managerId === currentUser.id && (r.status === 'draft' || (r.status === 'clarification_needed' && r.assistant))
+    (r) => r.managerId === currentUser.id && (r.status === 'draft' || r.status === 'clarification_needed')
   );
   const active = open.find((r) => r.id === activeId) ?? (activeId === 'new' ? undefined : open[0]);
   const chat = active?.assistant;
@@ -62,7 +63,8 @@ export const RequestAssistantChat: React.FC<{ compact?: boolean }> = ({ compact 
     if (!active) return;
     setSubmitting(true);
     try {
-      await B.requests.submit(active.id, reason, department || undefined);
+      await B.requests.submit(active.id, reason, department || undefined, conditions.trim() || undefined);
+      setConditions('');
       showToast('Request submitted', 'The HR Director has been notified.');
       setActiveId(null);
       await refresh();
@@ -207,6 +209,13 @@ export const RequestAssistantChat: React.FC<{ compact?: boolean }> = ({ compact 
               {submitting ? 'Submitting…' : 'Submit to HR'}
             </DoxaButton>
           </div>
+          <input
+            value={conditions}
+            onChange={(e) => setConditions(e.target.value)}
+            maxLength={4000}
+            placeholder={active?.evaluationConditions ? `For the evaluators: ${active.evaluationConditions}` : 'Conditions for the evaluators only (optional)'}
+            className="w-full h-[36px] px-2 rounded-[8px] border border-[#eeeeee] bg-white text-[13px]"
+          />
           <div className="text-[12px] text-[#6e6c67]">You can still send messages to change the request before submitting.</div>
         </div>
       ) : (

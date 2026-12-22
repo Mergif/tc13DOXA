@@ -34,6 +34,7 @@ class ApplicationListed(ApplicationRead):
     """What the candidate sees in their list (with the job title)."""
 
     job_title: str | None = None
+    information_request: str | None = None  # what the recruiter asks, while the status is needs_information
 
 
 class ApplicationStaffRead(ApplicationRead):

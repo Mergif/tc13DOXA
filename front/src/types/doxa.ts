@@ -160,6 +160,7 @@ export interface CandidateApplication {
   cvDocumentId?: string;
   backendStatus?: import('../api/types').BApplicationStatus;
   aiScreening?: import('../api/types').AiScreening | null;
+  informationRequest?: string | null;
   recruiterSummary?: string | null;
 }
 
@@ -183,6 +184,7 @@ export interface InterviewSession {
   evaluatorIds?: string[];
   rescheduleReason?: string;
   requestedNewSlot?: string;
+  evaluationConditions?: string;
   conflictDetected?: boolean;
 }
 

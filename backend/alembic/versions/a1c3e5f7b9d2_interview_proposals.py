@@ -8,7 +8,7 @@
 Still 13 tables (one column added, no table).
 
 Revision ID: a1c3e5f7b9d2
-Revises: d4f6b8c0e2a4
+Revises: e5a7c9d1f3b5
 """
 from typing import Sequence, Union
 
@@ -17,7 +17,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "a1c3e5f7b9d2"
-down_revision: Union[str, Sequence[str], None] = "d4f6b8c0e2a4"
+down_revision: Union[str, Sequence[str], None] = "e5a7c9d1f3b5"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

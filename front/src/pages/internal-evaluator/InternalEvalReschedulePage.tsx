@@ -5,8 +5,11 @@ import { DoxaButton, DoxaCard, PageHeader, StatusBadge } from '../../components/
 import { ScheduleNewInterviews } from './ScheduleNewInterviews';
 import { buildGoogleCalendarEventUrl } from '../../services/googleCalendarService';
 
+/** Completed and cancelled interviews can no longer be moved. */
+const PLANNED = new Set(['scheduled', 'confirmed', 'reschedule_requested']);
+
 export const InternalEvalReschedulePage: React.FC = () => {
-  const { interviews, users, candidates, requests, resolveRescheduleInterview, showToast } =
+  const { interviews, users, resolveRescheduleInterview, showToast } =
     useDoxa();
   const [newDateMap, setNewDateMap] = useState<Record<string, string>>({});
   const [newTimeMap, setNewTimeMap] = useState<Record<string, string>>({});
@@ -18,7 +21,7 @@ export const InternalEvalReschedulePage: React.FC = () => {
   const [openEvaluatorMenuId, setOpenEvaluatorMenuId] = useState<string | null>(null);
 
   const availableEvaluators = users.filter(
-    (u) => u.active && (u.role === 'operational_evaluator' || u.role === 'internal_evaluator')
+    (u) => u.active && u.role === 'operational_evaluator'
   );
 
   const getSelectedList = (
@@ -38,7 +41,6 @@ export const InternalEvalReschedulePage: React.FC = () => {
   ) => {
     const exists = currentList.some((x) => x.id === ev.id);
     if (exists) {
-      if (currentList.length === 1) return; // keep at least 1
       setSelectedEvaluatorsMap((prev) => ({
         ...prev,
         [interviewId]: currentList.filter((x) => x.id !== ev.id),
@@ -46,17 +48,18 @@ export const InternalEvalReschedulePage: React.FC = () => {
       return;
     }
 
+    if (maxCount === 1) {
+      setSelectedEvaluatorsMap((prev) => ({ ...prev, [interviewId]: [ev] }));
+      setOpenEvaluatorMenuId(null);
+      return;
+    }
+
     if (currentList.length >= maxCount) {
-      if (maxCount === 1) {
-        setSelectedEvaluatorsMap((prev) => ({ ...prev, [interviewId]: [ev] }));
-        setOpenEvaluatorMenuId(null);
-      } else {
-        showToast(
-          `Limit reached (${maxCount})`,
-          `Increase the evaluator count or deselect one first.`,
-          'warning'
-        );
-      }
+      showToast(
+        `Limit reached (${maxCount})`,
+        `Increase the evaluator count or deselect one first.`,
+        'warning'
+      );
       return;
     }
 
@@ -70,14 +73,16 @@ export const InternalEvalReschedulePage: React.FC = () => {
     id: string,
     fallbackEvalId: string,
     fallbackEvalName: string,
-    existing?: { id: string; name: string }[],
-    requiredCount?: number
+    existing: { id: string; name: string }[] | undefined,
+    requiredCount: number | undefined,
+    current: { date: string; time: string }
   ) => {
-    const d = newDateMap[id] ?? '2026-12-27';
-    const t = newTimeMap[id] ?? '11:00';
+    const d = newDateMap[id] ?? current.date;
+    const t = newTimeMap[id] ?? current.time;
     const count = evaluatorCountMap[id] ?? requiredCount ?? 1;
     const chosenList = getSelectedList(id, fallbackEvalId, fallbackEvalName, existing);
-    resolveRescheduleInterview(
+    if (!chosenList.length) return;
+    await resolveRescheduleInterview(
       id,
       d,
       t,
@@ -86,6 +91,8 @@ export const InternalEvalReschedulePage: React.FC = () => {
       chosenList,
       count
     );
+    // Show the server's list again.
+    setSelectedEvaluatorsMap(({ [id]: _saved, ...rest }) => rest);
   };
 
   return (
@@ -99,17 +106,17 @@ export const InternalEvalReschedulePage: React.FC = () => {
       <ScheduleNewInterviews />
 
       <div className="space-y-4">
-        {interviews.filter((i) => i.status !== 'rescheduled').length === 0 ? (
+        {interviews.filter((i) => PLANNED.has(i.status)).length === 0 ? (
           <DoxaCard className="text-center py-10 space-y-1.5">
             <Check className="w-7 h-7 text-[#a9b77e] mx-auto" />
-            <p className="text-[15px] font-bold">All interviews scheduled!</p>
+            <p className="text-[15px] font-bold">No planned interview</p>
             <p className="text-[13px] text-[#8a8a8a]">
               Confirmed slots are visible in your Interview Calendar (Google Agenda).
             </p>
           </DoxaCard>
         ) : (
         interviews
-          .filter((i) => i.status !== 'rescheduled')
+          .filter((i) => PLANNED.has(i.status))
           .map((i) => {
           const requiredCount = evaluatorCountMap[i.id] ?? i.requiredEvaluatorsCount ?? 1;
           const currentList = getSelectedList(
@@ -118,8 +125,6 @@ export const InternalEvalReschedulePage: React.FC = () => {
             i.evaluatorName,
             i.assignedEvaluators
           );
-          const candApp = candidates.find((c) => c.id === i.applicationId);
-          const candReq = requests.find((r) => r.id === candApp?.requestId);
 
           return (
             <DoxaCard key={i.id} className="space-y-3">
@@ -140,7 +145,7 @@ export const InternalEvalReschedulePage: React.FC = () => {
                     {i.jobTitle} · {i.interviewType} · Assigned Evaluators ({currentList.length}/
                     {requiredCount}):{' '}
                     <strong className="text-[#2b2b2b]">
-                      {currentList.map((e) => e.name).join(', ')}
+                      {currentList.map((e) => e.name).join(', ') || 'none'}
                     </strong>
                   </p>
                   <p className="text-[13px]">
@@ -148,17 +153,22 @@ export const InternalEvalReschedulePage: React.FC = () => {
                     <strong>
                       {i.date} at {i.time}
                     </strong>{' '}
-                    ({i.locationOrLink})
+                    {i.locationOrLink && `(${i.locationOrLink})`}
                   </p>
+                  {i.evaluatorIds?.length === 0 && (
+                    <p className="text-[13px] text-[#a82414] font-semibold">
+                      No evaluator left (unavailable): select a replacement or another slot, then save.
+                    </p>
+                  )}
                   {i.rescheduleReason && (
                     <p className="text-[12px] text-[#a82414]">
                       Reason: {i.rescheduleReason}{' '}
                       {i.requestedNewSlot ? `· Suggested free slot: ${i.requestedNewSlot}` : ''}
                     </p>
                   )}
-                  {candReq?.evaluationConditions && (
+                  {i.evaluationConditions && (
                     <div className="mt-2 p-2.5 rounded-[10px] bg-[#fdebdd]/70 border border-[#f5a25d]/40 text-[12px]">
-                      <strong>Manager Evaluation Conditions:</strong> {candReq.evaluationConditions}
+                      <strong>Manager Evaluation Conditions:</strong> {i.evaluationConditions}
                     </div>
                   )}
                 </div>
@@ -183,17 +193,19 @@ export const InternalEvalReschedulePage: React.FC = () => {
                     />
                     <DoxaButton
                       size="sm"
+                      disabled={!currentList.length}
                       onClick={() =>
                         handleConfirm(
                           i.id,
                           i.evaluatorId,
                           i.evaluatorName,
                           i.assignedEvaluators,
-                          i.requiredEvaluatorsCount
+                          i.requiredEvaluatorsCount,
+                          i
                         )
                       }
                     >
-                      Confirm New Slot & Notify All
+                      Save Changes & Notify
                     </DoxaButton>
                   </div>
 
@@ -289,7 +301,7 @@ export const InternalEvalReschedulePage: React.FC = () => {
                         ...i,
                         date: newDateMap[i.id] ?? i.date,
                         time: newTimeMap[i.id] ?? i.time,
-                        evaluatorId: currentList[0].id,
+                        evaluatorId: currentList[0]?.id ?? '',
                         evaluatorName: currentList.map((e) => e.name).join(', '),
                       })}
                       target="_blank"

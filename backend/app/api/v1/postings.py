@@ -68,7 +68,7 @@ AI_ERRORS = {
 STATE_ERRORS = {
     404: {"description": "Posting or version not found"},
     409: {"description": "Not possible in the posting's current status"},
-    422: {"description": "Invalid input, or the request has no structured job_request"},
+    422: {"description": "Invalid input, or the stored job_request is invalid"},
 }
 
 

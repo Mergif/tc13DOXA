@@ -14,9 +14,9 @@ import {
   UserAccount,
 } from '../types/doxa';
 import * as B from '../api/backend';
-import { errorMessage, getAuthToken, setAuthToken, setUnauthorizedHandler } from '../api/client';
+import { ApiError, errorMessage, getAuthToken, setAuthToken, setUnauthorizedHandler } from '../api/client';
 import { toApplication, toInterview, toNotification, toRequest, toUser } from '../api/mappers';
-import type { BCandidateProfile, BDocument, BEvaluation, BEvaluator, BJob, BPosting, RequestReasonCode } from '../api/types';
+import type { BCandidateProfile, BDocument, BEvaluation, BEvaluator, BJob, BPosting, JobRequestDraft, RequestReasonCode } from '../api/types';
 
 export interface ToastItem {
   id: string;
@@ -30,6 +30,8 @@ type AuthScreen = 'login' | 'forgot' | 'reset' | 'verify' | 'access_denied' | 'r
 interface DoxaContextValue {
   isAuthenticated: boolean;
   loading: boolean;
+  /** Restoring the session failed because the server does not answer; it is being retried. */
+  serverDown: boolean;
   authScreen: AuthScreen;
   setAuthScreen: (s: AuthScreen) => void;
   currentUser: UserAccount;
@@ -88,7 +90,8 @@ interface DoxaContextValue {
 
   // Candidates & Screening & Decisions
   applyToJob: (data: { postingId: string; cvFile?: File | null; location?: string }) => Promise<boolean>;
-  screenCandidate: (candidateId: string, action: 'shortlist' | 'reject' | 'schedule', reason?: string) => Promise<void>;
+  /** `score` (0-100) is the recruiter's own; the backend requires it to shortlist or reject. */
+  screenCandidate: (candidateId: string, action: 'shortlist' | 'reject', score: number, reason?: string) => Promise<boolean>;
   submitEvaluation: (
     candidateId: string,
     evaluation: Omit<CandidateEvaluation, 'id' | 'evaluatorId' | 'evaluatorName' | 'evaluatorRole'>
@@ -113,7 +116,8 @@ interface DoxaContextValue {
     assignedEvaluators?: { id: string; name: string }[],
     requiredEvaluatorsCount?: number
   ) => Promise<void>;
-  declareUnavailability: (date: string, reason: string, proposedSlot?: string) => void;
+  /** The current evaluator leaves an interview; the coordinator is told to replace them. */
+  declareUnavailability: (interviewId: string, reason: string, proposedSlot?: string) => Promise<boolean>;
 
   // Collaboration & Admin
   sendMessage: (threadId: string, threadTitle: string, content: string, tag?: string) => void;
@@ -172,6 +176,43 @@ const MODE = { 'On-site': 'in_person', 'Video Call': 'video' } as const;
 const toIso = (date: string, time: string, plusMinutes = 0) =>
   new Date(new Date(`${date}T${time || '09:00'}`).getTime() + plusMinutes * 60000).toISOString();
 
+/** The classic form in the AI service's format, needed to write the posting and screen CVs. */
+const toJobRequest = (data: {
+  title: string;
+  reason: string;
+  locations: string[];
+  headcount: number;
+  targetStartDate: string;
+  responsibilities: string[];
+  minExperienceYears: number;
+  skills: SkillRequirement[];
+}): JobRequestDraft => {
+  const { locations, headcount, minExperienceYears: years } = data;
+  return {
+    title: data.title,
+    reason: data.reason,
+    // The form has one total: only split it when it is exactly one position per city.
+    positions: !locations.length
+      ? []
+      : locations.length === headcount
+      ? locations.map((city) => ({ city, count: 1 }))
+      : [{ city: locations.join(' / ').slice(0, 100), count: headcount }],
+    deadline: data.targetStartDate,
+    responsibilities: data.responsibilities.map((text, i) => ({ id: `r${i + 1}`, text })),
+    requirements: [
+      ...data.skills.map((s) => ({
+        label: s.name,
+        category: 'skill',
+        level: s.category === 'essential' ? ('MUST_HAVE' as const) : ('TEACHABLE' as const),
+        reason: '',
+      })),
+      ...(years > 0
+        ? [{ label: `${years} year${years > 1 ? 's' : ''} of relevant experience`, category: 'experience', level: 'MUST_HAVE' as const, reason: '' }]
+        : []),
+    ].map((q, i) => ({ id: `q${i + 1}`, ...q })),
+  };
+};
+
 const settle = async <T,>(p: Promise<T>, fallback: T): Promise<T> => {
   try {
     return await p;
@@ -183,6 +224,7 @@ const settle = async <T,>(p: Promise<T>, fallback: T): Promise<T> => {
 export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [loading, setLoading] = useState<boolean>(!!getAuthToken());
+  const [serverDown, setServerDown] = useState(false);
   const [authScreen, setAuthScreen] = useState<AuthScreen>('login');
   const [currentUser, setCurrentUser] = useState<UserAccount>(GUEST);
   const [activeView, setActiveViewState] = useState<string>(() => sessionStorage.getItem(VIEW_KEY) ?? '');
@@ -237,9 +279,13 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const [reqs, posts, apps, ivs, evals, mine, notes, openJobs, docs, profile] = await Promise.all([
       role === 'manager' || role === 'recruiter' || role === 'drh' ? settle(B.requests.list(), []) : [],
-      staff ? settle(B.postings.list(), []) : [],
+      role === 'manager' || role === 'recruiter' || role === 'drh' ? settle(B.postings.list(), []) : [],
       staff ? settle(B.applications.list(), []) : settle(B.applications.mine(), []),
-      schedules ? settle(B.interviews.list(), []) : settle(B.interviews.mine(), []),
+      schedules
+        ? settle(B.interviews.list(), [])
+        : role === 'candidate' || role === 'operational_evaluator'
+        ? settle(B.interviews.mine(), [])
+        : [], // managers have no interview list
       schedules ? settle(B.interviews.evaluators(), []) : [],
       role === 'operational_evaluator' ? settle(B.evaluations.mine(), []) : [],
       settle(B.notifications.mine(), []),
@@ -288,6 +334,8 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return result;
     } catch (e) {
       showToast('Action failed', errorMessage(e), 'error');
+      // An action of several calls may have done its first steps: show the real state, so a retry works.
+      await refresh().catch(() => undefined);
       return undefined;
     }
   };
@@ -321,12 +369,36 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       logout();
       showToast('Session expired', 'Please sign in again.', 'warning');
     });
-    if (getAuthToken()) {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    // Only a refusal ends the session. A page reload cancels these requests, and the server may be
+    // restarting: keep the token and try again.
+    const restore = () => {
+      const token = getAuthToken();
       startSession(false)
-        .catch(() => logout())
-        .finally(() => setLoading(false));
-    }
-    return () => setUnauthorizedHandler(null);
+        .then(() => {
+          setServerDown(false);
+          setLoading(false);
+        })
+        .catch((e) => {
+          if (stopped) return;
+          if (getAuthToken() && getAuthToken() !== token) {
+            restore(); // signed in again meanwhile (another tab): the refusal was about the old token
+          } else if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+            logout();
+            setLoading(false);
+          } else {
+            setServerDown(true);
+            retry = setTimeout(restore, 4000);
+          }
+        });
+    };
+    if (getAuthToken()) restore();
+    return () => {
+      stopped = true;
+      clearTimeout(retry);
+      setUnauthorizedHandler(null);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -373,6 +445,8 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
           required_skills: data.skills.map((s) => ({ name: s.name, essential: s.category === 'essential' })),
           department: data.department,
           number_of_positions: data.headcount,
+          job_request: toJobRequest(data),
+          evaluation_conditions: data.evaluationConditions,
         }),
       'Request submitted',
       'The HR Director has been notified.'
@@ -410,19 +484,17 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return done !== undefined;
   };
 
-  const screenCandidate: DoxaContextValue['screenCandidate'] = async (id, action, reason) => {
-    if (action === 'schedule') {
-      setActiveView('internal-eval-reschedule');
-      return;
-    }
-    await act(
+  const screenCandidate: DoxaContextValue['screenCandidate'] = async (id, action, score, reason) => {
+    const done = await act(
       async () => {
-        await B.applications.review(id, action, reason || undefined);
+        await B.applications.review(id, action, reason || undefined, score);
         if (action === 'shortlist') await B.applications.shortlist(id, reason || undefined);
         else await B.applications.reject(id, reason || 'Profile does not match the requirements');
+        return true;
       },
       action === 'shortlist' ? 'Candidate shortlisted' : 'Candidate rejected'
     );
+    return done === true;
   };
 
   const submitEvaluation: DoxaContextValue['submitEvaluation'] = async (applicationId, evaluation) => {
@@ -514,13 +586,26 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ) => {
     const current = interviews.find((i) => i.id === id);
     const minutes = current?.durationMinutes ?? 60;
-    await act(async () => {
-      await B.interviews.reschedule(id, toIso(newDate, newTime), toIso(newDate, newTime, minutes));
-      if (assignedEvaluators?.length) await B.interviews.assignEvaluators(id, assignedEvaluators.map((e) => e.id));
-    }, 'Interview rescheduled');
+    const ids = assignedEvaluators?.map((e) => e.id).filter(Boolean) ?? [];
+    // Same slot: only the evaluators change, so the candidate does not have to confirm again.
+    if (current && current.date === newDate && current.time === newTime && current.status !== 'reschedule_requested') {
+      await act(() => B.interviews.replaceEvaluators(id, ids), 'Evaluators updated');
+      return;
+    }
+    await act(() => B.interviews.reschedule(id, toIso(newDate, newTime), toIso(newDate, newTime, minutes), ids), 'Interview rescheduled');
   };
 
-  const declareUnavailability = () => unsupported('Declaring unavailability');
+  const declareUnavailability: DoxaContextValue['declareUnavailability'] = async (id, reason, proposedSlot) => {
+    const done = await act(
+      async () => {
+        await B.interviews.unavailable(id, reason, proposedSlot);
+        return true;
+      },
+      'Unavailability declared',
+      'The coordinator has been notified and will find a replacement or another slot.'
+    );
+    return done === true;
+  };
 
   // ---- Collaboration (not on the server: kept in memory for this session only)
   const sendMessage: DoxaContextValue['sendMessage'] = (threadId, threadTitle, content, tag) => {
@@ -581,6 +666,7 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         isAuthenticated,
         loading,
+        serverDown,
         authScreen,
         setAuthScreen,
         currentUser,

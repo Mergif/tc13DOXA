@@ -141,6 +141,21 @@ def test_manager_can_chat_and_resubmit_after_clarification(client, as_, ai, sess
     assert client.post(f"{REQ}/{draft['id']}/approve", json={}, headers=hrd_h).json()["status"] == "approved"
 
 
+def test_classic_request_keeps_its_content_when_clarified_in_the_chat(client, as_, ai, manager):
+    headers, _ = manager
+    hrd_h, _ = as_(UserRole.HR_DIRECTOR)
+    body = {"title": "Accountant", "description": "Invoices are late", "reason": "new_position",
+            "responsibilities": "- Record invoices", "required_skills": [{"name": "SAP", "essential": True}],
+            "department": "Finance", "number_of_positions": 1}
+    request = client.post(REQ, json=body, headers=headers).json()
+    client.post(f"{REQ}/{request['id']}/clarification", json={"comment": "Which city?"}, headers=hrd_h)
+    r = client.post(f"{REQ}/{request['id']}/assistant", json={"message": "Oran"}, headers=headers)
+    assert r.status_code == 200, r.text
+    sent = ai.calls[-1][1]["draft"]
+    assert sent["title"] == "Accountant" and sent["requirements"][0]["label"] == "SAP"
+    assert sent["responsibilities"][0]["text"] == "Record invoices"
+
+
 # --------------------------------------------------------------------------- #
 # Automatic posting draft after HR approval
 # --------------------------------------------------------------------------- #
@@ -177,10 +192,10 @@ def test_hr_approval_survives_ai_failure(client, as_, ai, session, make):
     assert note.notification_type == NotificationType.AI_TASK_FAILED and "quota" in note.message
 
 
-def test_hr_approval_without_structured_request_only_notifies(client, as_, ai, session, make):
+def test_hr_approval_with_invalid_structured_request_only_notifies(client, as_, ai, session, make):
     hrd_h, _ = as_(UserRole.HR_DIRECTOR)
     _, recruiter = as_(UserRole.RECRUITER)
-    request = pending_request(make, job_request=None)
+    request = pending_request(make, job_request={"requirements": [{"id": "q1"}]})
     assert client.post(f"{REQ}/{request.id}/approve", json={}, headers=hrd_h).status_code == 200
     assert session.exec(select(JobPosting).where(JobPosting.recruitment_request_id == request.id)).all() == []
     assert kinds(session, recipient_id=recruiter.id) == [NotificationType.AI_TASK_FAILED]

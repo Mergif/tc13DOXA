@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 844" width="1240" height="844" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Doxa Talent architecture diagram"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6e6c67"/></marker></defs><rect width="1240" height="844" fill="#fbfaf8"/>
+<text x="40" y="46" font-size="26" font-weight="700" fill="#2b2b2b" text-anchor="start">Doxa Talent: architecture</text>
+<rect x="40" y="74" width="185" height="44" rx="22" fill="#ffffff" stroke="#d9d6cf" stroke-width="1.5"/>
+<text x="132.5" y="101" font-size="14" font-weight="600" fill="#2b2b2b" text-anchor="middle">Manager</text>
+<rect x="235" y="74" width="185" height="44" rx="22" fill="#ffffff" stroke="#d9d6cf" stroke-width="1.5"/>
+<text x="327.5" y="101" font-size="14" font-weight="600" fill="#2b2b2b" text-anchor="middle">HR Director</text>
+<rect x="430" y="74" width="185" height="44" rx="22" fill="#ffffff" stroke="#d9d6cf" stroke-width="1.5"/>
+<text x="522.5" y="101" font-size="14" font-weight="600" fill="#2b2b2b" text-anchor="middle">Recruiter</text>
+<rect x="625" y="74" width="185" height="44" rx="22" fill="#ffffff" stroke="#d9d6cf" stroke-width="1.5"/>
+<text x="717.5" y="101" font-size="14" font-weight="600" fill="#2b2b2b" text-anchor="middle">Interview coordinator</text>
+<rect x="820" y="74" width="185" height="44" rx="22" fill="#ffffff" stroke="#d9d6cf" stroke-width="1.5"/>
+<text x="912.5" y="101" font-size="14" font-weight="600" fill="#2b2b2b" text-anchor="middle">Evaluator</text>
+<rect x="1015" y="74" width="185" height="44" rx="22" fill="#ffffff" stroke="#d9d6cf" stroke-width="1.5"/>
+<text x="1107.5" y="101" font-size="14" font-weight="600" fill="#2b2b2b" text-anchor="middle">Candidate</text>
+<line x1="620" y1="122" x2="620" y2="164" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<text x="634" y="148" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="start">browser</text>
+<rect x="40" y="168" width="1160" height="76" rx="12" fill="#fdebdd" stroke="#f5a25d" stroke-width="1.5"/>
+<text x="60" y="198" font-size="18" font-weight="700" fill="#2b2b2b" text-anchor="start">front/</text>
+<text x="60" y="224" font-size="14" font-weight="400" fill="#6e6c67" text-anchor="start">React 19, TypeScript, Vite, Tailwind CSS. One space per role.</text>
+<text x="1180" y="198" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="end">port 5173</text>
+<line x1="390" y1="248" x2="390" y2="304" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<text x="404" y="282" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="start">REST /api/v1 + JWT</text>
+<rect x="40" y="308" width="700" height="196" rx="12" fill="#eef2e2" stroke="#a9b77e" stroke-width="1.5"/>
+<text x="60" y="338" font-size="18" font-weight="700" fill="#2b2b2b" text-anchor="start">backend/</text>
+<text x="60" y="361" font-size="14" font-weight="400" fill="#6e6c67" text-anchor="start">FastAPI. Business rules, access rights and data.</text>
+<text x="720" y="338" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="end">port 8000</text>
+<rect x="60" y="378" width="325" height="48" rx="8" fill="#ffffff" stroke="#c9d3a8" stroke-width="1.5"/>
+<text x="74" y="408" font-size="14" font-weight="600" fill="#2b2b2b" text-anchor="start">API</text>
+<text x="371" y="408" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="end">routes and permissions</text>
+<rect x="395" y="378" width="325" height="48" rx="8" fill="#ffffff" stroke="#c9d3a8" stroke-width="1.5"/>
+<text x="409" y="408" font-size="14" font-weight="600" fill="#2b2b2b" text-anchor="start">Services</text>
+<text x="706" y="408" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="end">statuses and rules</text>
+<rect x="60" y="436" width="325" height="48" rx="8" fill="#ffffff" stroke="#c9d3a8" stroke-width="1.5"/>
+<text x="74" y="466" font-size="14" font-weight="600" fill="#2b2b2b" text-anchor="start">Background jobs</text>
+<text x="371" y="466" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="end">slow AI work</text>
+<rect x="395" y="436" width="325" height="48" rx="8" fill="#ffffff" stroke="#c9d3a8" stroke-width="1.5"/>
+<text x="409" y="466" font-size="14" font-weight="600" fill="#2b2b2b" text-anchor="start">Notifications</text>
+<text x="706" y="466" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="end">in-app and e-mail</text>
+<line x1="744" y1="406" x2="856" y2="406" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<text x="800" y="392" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="middle">HTTP /v1</text>
+<text x="800" y="428" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="middle">X-AI-Key</text>
+<rect x="860" y="308" width="340" height="196" rx="12" fill="#e6eef6" stroke="#7fa3c7" stroke-width="1.5"/>
+<text x="880" y="338" font-size="18" font-weight="700" fill="#2b2b2b" text-anchor="start">ai/</text>
+<text x="880" y="361" font-size="14" font-weight="400" fill="#6e6c67" text-anchor="start">FastAPI, LangChain. Suggests only.</text>
+<text x="1180" y="338" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="end">port 8001</text>
+<rect x="880" y="376" width="147" height="34" rx="8" fill="#ffffff" stroke="#b6cbe0" stroke-width="1.5"/>
+<text x="953.5" y="398" font-size="13" font-weight="600" fill="#2b2b2b" text-anchor="middle">Request chat</text>
+<rect x="1033" y="376" width="147" height="34" rx="8" fill="#ffffff" stroke="#b6cbe0" stroke-width="1.5"/>
+<text x="1106.5" y="398" font-size="13" font-weight="600" fill="#2b2b2b" text-anchor="middle">Posting and channels</text>
+<rect x="880" y="417" width="147" height="34" rx="8" fill="#ffffff" stroke="#b6cbe0" stroke-width="1.5"/>
+<text x="953.5" y="439" font-size="13" font-weight="600" fill="#2b2b2b" text-anchor="middle">CV reading</text>
+<rect x="1033" y="417" width="147" height="34" rx="8" fill="#ffffff" stroke="#b6cbe0" stroke-width="1.5"/>
+<text x="1106.5" y="439" font-size="13" font-weight="600" fill="#2b2b2b" text-anchor="middle">CV screening</text>
+<rect x="880" y="458" width="147" height="34" rx="8" fill="#ffffff" stroke="#b6cbe0" stroke-width="1.5"/>
+<text x="953.5" y="480" font-size="13" font-weight="600" fill="#2b2b2b" text-anchor="middle">CV search</text>
+<rect x="1033" y="458" width="147" height="34" rx="8" fill="#ffffff" stroke="#b6cbe0" stroke-width="1.5"/>
+<text x="1106.5" y="480" font-size="13" font-weight="600" fill="#2b2b2b" text-anchor="middle">Local embeddings</text>
+<line x1="150" y1="508" x2="150" y2="552" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="40" y="556" width="220" height="70" rx="12" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.5"/>
+<text x="150" y="586" font-size="15" font-weight="700" fill="#2b2b2b" text-anchor="middle">PostgreSQL</text>
+<text x="150" y="608" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="middle">public schema, 13 tables</text>
+<line x1="390" y1="508" x2="390" y2="552" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="280" y="556" width="220" height="70" rx="12" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.5"/>
+<text x="390" y="586" font-size="15" font-weight="700" fill="#2b2b2b" text-anchor="middle">Object storage</text>
+<text x="390" y="608" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="middle">CVs and documents</text>
+<line x1="630" y1="508" x2="630" y2="552" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)" stroke-dasharray="6 5"/>
+<rect x="520" y="556" width="220" height="70" rx="12" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="630" y="586" font-size="15" font-weight="700" fill="#2b2b2b" text-anchor="middle">SMTP e-mail</text>
+<text x="630" y="608" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="middle">optional</text>
+<line x1="941" y1="508" x2="941" y2="552" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="860" y="556" width="162" height="70" rx="12" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.5"/>
+<text x="941" y="586" font-size="15" font-weight="700" fill="#2b2b2b" text-anchor="middle">PostgreSQL</text>
+<text x="941" y="608" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="middle">ai schema, pgvector</text>
+<line x1="1119" y1="508" x2="1119" y2="552" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="1038" y="556" width="162" height="70" rx="12" fill="#ffffff" stroke="#8a8a8a" stroke-width="1.5"/>
+<text x="1119" y="586" font-size="15" font-weight="700" fill="#2b2b2b" text-anchor="middle">LLM gateway</text>
+<text x="1119" y="608" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="middle">OpenAI-compatible</text>
+<text x="40" y="682" font-size="18" font-weight="700" fill="#2b2b2b" text-anchor="start">The nine steps</text>
+<rect x="1086" y="668" width="16" height="16" rx="4" fill="#e6eef6" stroke="#7fa3c7" stroke-width="1.5"/>
+<text x="1110" y="681" font-size="13" font-weight="400" fill="#6e6c67" text-anchor="start">AI helps</text>
+<rect x="40" y="700" width="112" height="84" rx="10" fill="#e6eef6" stroke="#7fa3c7" stroke-width="1.5"/>
+<text x="96" y="724" font-size="14" font-weight="700" fill="#6e6c67" text-anchor="middle">1</text>
+<text x="96" y="746" font-size="14" font-weight="700" fill="#2b2b2b" text-anchor="middle">Request</text>
+<text x="96" y="768" font-size="12.5" font-weight="400" fill="#6e6c67" text-anchor="middle">Manager</text>
+<line x1="153" y1="742" x2="169" y2="742" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="171" y="700" width="112" height="84" rx="10" fill="#ffffff" stroke="#d9d6cf" stroke-width="1.5"/>
+<text x="227" y="724" font-size="14" font-weight="700" fill="#6e6c67" text-anchor="middle">2</text>
+<text x="227" y="746" font-size="14" font-weight="700" fill="#2b2b2b" text-anchor="middle">HR review</text>
+<text x="227" y="768" font-size="12.5" font-weight="400" fill="#6e6c67" text-anchor="middle">HR Director</text>
+<line x1="284" y1="742" x2="300" y2="742" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="302" y="700" width="112" height="84" rx="10" fill="#e6eef6" stroke="#7fa3c7" stroke-width="1.5"/>
+<text x="358" y="724" font-size="14" font-weight="700" fill="#6e6c67" text-anchor="middle">3</text>
+<text x="358" y="746" font-size="14" font-weight="700" fill="#2b2b2b" text-anchor="middle">Posting</text>
+<text x="358" y="768" font-size="12.5" font-weight="400" fill="#6e6c67" text-anchor="middle">Recruiter</text>
+<line x1="415" y1="742" x2="431" y2="742" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="433" y="700" width="112" height="84" rx="10" fill="#e6eef6" stroke="#7fa3c7" stroke-width="1.5"/>
+<text x="489" y="724" font-size="14" font-weight="700" fill="#6e6c67" text-anchor="middle">4</text>
+<text x="489" y="746" font-size="14" font-weight="700" fill="#2b2b2b" text-anchor="middle">Channels</text>
+<text x="489" y="768" font-size="12.5" font-weight="400" fill="#6e6c67" text-anchor="middle">Recruiter, HR</text>
+<line x1="546" y1="742" x2="562" y2="742" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="564" y="700" width="112" height="84" rx="10" fill="#e6eef6" stroke="#7fa3c7" stroke-width="1.5"/>
+<text x="620" y="724" font-size="14" font-weight="700" fill="#6e6c67" text-anchor="middle">5</text>
+<text x="620" y="746" font-size="14" font-weight="700" fill="#2b2b2b" text-anchor="middle">Application</text>
+<text x="620" y="768" font-size="12.5" font-weight="400" fill="#6e6c67" text-anchor="middle">Candidate</text>
+<line x1="677" y1="742" x2="693" y2="742" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="695" y="700" width="112" height="84" rx="10" fill="#e6eef6" stroke="#7fa3c7" stroke-width="1.5"/>
+<text x="751" y="724" font-size="14" font-weight="700" fill="#6e6c67" text-anchor="middle">6</text>
+<text x="751" y="746" font-size="14" font-weight="700" fill="#2b2b2b" text-anchor="middle">Screening</text>
+<text x="751" y="768" font-size="12.5" font-weight="400" fill="#6e6c67" text-anchor="middle">Recruiter</text>
+<line x1="808" y1="742" x2="824" y2="742" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="826" y="700" width="112" height="84" rx="10" fill="#ffffff" stroke="#d9d6cf" stroke-width="1.5"/>
+<text x="882" y="724" font-size="14" font-weight="700" fill="#6e6c67" text-anchor="middle">7</text>
+<text x="882" y="746" font-size="14" font-weight="700" fill="#2b2b2b" text-anchor="middle">Interviews</text>
+<text x="882" y="768" font-size="12.5" font-weight="400" fill="#6e6c67" text-anchor="middle">Evaluators</text>
+<line x1="939" y1="742" x2="955" y2="742" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="957" y="700" width="112" height="84" rx="10" fill="#ffffff" stroke="#d9d6cf" stroke-width="1.5"/>
+<text x="1013" y="724" font-size="14" font-weight="700" fill="#6e6c67" text-anchor="middle">8</text>
+<text x="1013" y="746" font-size="14" font-weight="700" fill="#2b2b2b" text-anchor="middle">Summary</text>
+<text x="1013" y="768" font-size="12.5" font-weight="400" fill="#6e6c67" text-anchor="middle">Recruiter</text>
+<line x1="1070" y1="742" x2="1086" y2="742" stroke="#6e6c67" stroke-width="2" marker-end="url(#a)"/>
+<rect x="1088" y="700" width="112" height="84" rx="10" fill="#ffffff" stroke="#d9d6cf" stroke-width="1.5"/>
+<text x="1144" y="724" font-size="14" font-weight="700" fill="#6e6c67" text-anchor="middle">9</text>
+<text x="1144" y="746" font-size="14" font-weight="700" fill="#2b2b2b" text-anchor="middle">Decision</text>
+<text x="1144" y="768" font-size="12.5" font-weight="400" fill="#6e6c67" text-anchor="middle">Manager + HR</text>
+<text x="40" y="820" font-size="14" font-weight="400" fill="#6e6c67" text-anchor="start">The browser never calls the AI service. The AI never changes a status: people make every decision.</text>
+</svg>

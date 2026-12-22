@@ -121,7 +121,7 @@ def confirm_proposal(application_id: UUID, rank: int, payload: ProposalConfirm, 
     starts_at, ends_at = datetime.fromisoformat(option["starts_at"]), datetime.fromisoformat(option["ends_at"])
     if data.get("reschedule_of"):
         interview = move_interview(session, UUID(data["reschedule_of"]),
-                                   RescheduleCreate(starts_at=starts_at, ends_at=ends_at, comment=payload.comment), ai)
+                                   RescheduleCreate(starts_at=starts_at, ends_at=ends_at, comment=payload.comment), ai, user)
     else:
         try:
             create = InterviewCreate(
@@ -140,7 +140,7 @@ def confirm_proposal(application_id: UUID, rank: int, payload: ProposalConfirm, 
     proposals.mark_used(session, application, rank, interview.id, user.id)
     session.commit()
     session.refresh(interview)
-    return _read(session, interview)
+    return _read(session, interview, user)
 
 
 # --------------------------------------------------------------------------- #

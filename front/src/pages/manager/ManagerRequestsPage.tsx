@@ -101,10 +101,13 @@ export const ManagerRequestsPage: React.FC = () => {
                 <strong>DRH Clarification Note:</strong> {req.clarificationNote}
               </div>
             )}
-            {(req.status === 'draft' || (req.status === 'clarification_needed' && req.assistant)) && (
+            {(req.status === 'draft' || req.status === 'clarification_needed') && (
               <DoxaButton size="sm" variant="outline" onClick={() => setActiveView('manager-ai')}>
                 Continue with the AI assistant
               </DoxaButton>
+            )}
+            {req.evaluationConditions && (
+              <p className="text-[13px]"><strong>For the evaluators:</strong> {req.evaluationConditions}</p>
             )}
             {req.postingId && <RubricEditor postingId={req.postingId} />}
 

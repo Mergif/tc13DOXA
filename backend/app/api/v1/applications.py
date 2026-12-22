@@ -109,14 +109,24 @@ def _titles(session, applications) -> dict:
     return dict(rows)
 
 
+def _information_request(session, application: Application) -> str | None:
+    """The recruiter's latest question, while it is waiting for the candidate."""
+    if application.status != S.NEEDS_INFORMATION:
+        return None
+    return session.exec(select(ApplicationStatusHistory.comment).where(
+        ApplicationStatusHistory.application_id == application.id,
+        ApplicationStatusHistory.to_status == S.NEEDS_INFORMATION,
+    ).order_by(ApplicationStatusHistory.changed_at.desc())).first()
+
+
 @router.get("/me", response_model=list[ApplicationListed])
 def my_applications(session: SessionDep, user: Owner):
     candidate = profile_of(session, user)
     applications = session.exec(select(Application).where(Application.candidate_id == candidate.id)
                                 .order_by(Application.submitted_at.desc())).all()
     titles = _titles(session, applications)
-    return [ApplicationListed(**ApplicationRead.model_validate(a).model_dump(), job_title=titles.get(a.job_posting_id))
-            for a in applications]
+    return [ApplicationListed(**ApplicationRead.model_validate(a).model_dump(), job_title=titles.get(a.job_posting_id),
+                              information_request=_information_request(session, a)) for a in applications]
 
 
 @router.get("/me/{application_id}", response_model=ApplicationRead)
@@ -138,7 +148,15 @@ def upload_supporting_document(
         raise Unprocessable("The CV is chosen when applying; upload other documents here")
     if application.status in FINAL:
         raise Conflict(f"This application is {application.status.value}")
-    return store_upload(session, profile_of(session, user), file, document_type, application_id=application.id)
+    asked = application.status == S.NEEDS_INFORMATION
+    document = store_upload(session, profile_of(session, user), file, document_type, application_id=application.id)
+    if asked:
+        notify(session, users_with_role(session, UserRole.RECRUITER), NT.APPLICATION_STATUS_CHANGED,
+               "Information received", f"{user.full_name} sent {document.original_filename}.",
+               application_id=application.id)
+        session.commit()
+        session.refresh(document)
+    return document
 
 
 @router.post("/me/{application_id}/withdraw", response_model=ApplicationRead)

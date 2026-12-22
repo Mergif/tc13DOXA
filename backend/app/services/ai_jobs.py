@@ -20,7 +20,6 @@ from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import Depends
-from pydantic import ValidationError
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import Session, select
 
@@ -101,7 +100,7 @@ def draft_posting_after_approval(runner: JobRunner, request_id: uuid.UUID, appro
         recruiters = users_with_role(session, UserRole.RECRUITER)
         try:
             posting = postings.create_posting(session, approver, request_id, [DocumentType.CV])
-        except ServiceError as exc:  # no job_request (request written without the assistant), already a posting...
+        except ServiceError as exc:  # invalid job_request, already a posting...
             session.rollback()
             logger.info("Request %s: no automatic posting (%s)", request_id, _error(exc))
             _tell(session, recruiters, False, "Posting not drafted automatically",
@@ -218,10 +217,7 @@ def index_cv_after_apply(runner: JobRunner, application_id: uuid.UUID) -> None:
 # --------------------------------------------------------------------------- #
 def screening_inputs(session: Session, posting: JobPosting) -> tuple[JobRequest, str]:
     request = session.get(RecruitmentRequest, posting.recruitment_request_id)
-    try:
-        job = JobRequest.model_validate(request.job_request or {})
-    except ValidationError:
-        raise Unprocessable("This request has no valid structured job request to screen against") from None
+    job = postings.job_request_of(request)
     if not job.requirements:
         raise Unprocessable("This request has no requirements to screen against")
     version = session.get(JobPostingVersion, posting.current_version_id) if posting.current_version_id else None

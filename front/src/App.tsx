@@ -13,7 +13,18 @@ import { CandidateRouter } from './pages/candidate';
 import { SharedRouter } from './pages/shared';
 
 const WorkspaceRouter: React.FC = () => {
-  const { isAuthenticated, activeView, currentUser, authScreen } = useDoxa();
+  const { isAuthenticated, loading, serverDown, activeView, currentUser, authScreen } = useDoxa();
+
+  // A saved session is being restored: not the login form.
+  if (!isAuthenticated && loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-[14px] text-[#8a8a8a]" role="status">
+        {serverDown
+          ? 'Cannot reach the server. You stay signed in: trying again every few seconds…'
+          : 'Loading your workspace…'}
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
     return (
