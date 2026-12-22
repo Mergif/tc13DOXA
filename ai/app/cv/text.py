@@ -95,6 +95,10 @@ def redact(text: str) -> Redacted:
     lines = text.splitlines()
     first_heading = next((i for i, l in enumerate(lines) if is_heading(l)), None)
     header_end = first_heading if first_heading is not None and first_heading <= 6 else min(2, len(lines))
+    # A name / title / city line is short: a long line is already the CV's content, keep it.
+    first_long = next((i for i, l in enumerate(lines[:header_end]) if len(l.split()) > 12), None)
+    if first_long is not None:
+        header_end = first_long
     header = [l for l in lines[:header_end] if l.strip()]
 
     name = header[0] if header and len(header[0].split()) <= 5 else ""

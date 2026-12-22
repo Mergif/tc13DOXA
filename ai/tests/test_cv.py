@@ -78,6 +78,13 @@ def test_redact_keeps_target_role_and_finds_city():
     assert redact("Ali D\nSkikda · Algérie\nProfil\nx").city == "Skikda"
 
 
+def test_redact_keeps_a_cv_that_starts_with_its_content():
+    text = ("Amine Khelifi - BI developer. 4 years in banking: data warehouse on SQL Server, ETL with\n"
+            "SSIS, Power BI reports for risk and finance teams. Master in computer science (Oran 1).")
+    r = redact(text)
+    assert "SQL Server" in r.text and "Power BI" in r.text and "[candidate]" not in r.text
+
+
 def test_training_duration_is_not_a_year():
     p = profile(trainings=[{"name": "Power BI", "kind": "course", "duration": "2021", "quote": "Power BI : formation de 2 jours"},
                            {"name": "Python", "kind": "course", "duration": "40h", "quote": "Python, SQL"}])
