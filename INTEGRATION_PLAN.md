@@ -74,3 +74,25 @@ Background jobs use a 600 s AI timeout; results arrive as AI_TASK_COMPLETED / AI
 - POST /postings/{id}/ai-screening {top_n} (202, recruiter);  GET /postings/{id}/ai-screening
 - POST /search/cvs {question, posting_id?, language?}
 - automatic: HR approve -> posting + AI draft; version approve -> channel plan; apply -> CV indexed
+
+# Front ↔ back integration (front repo qyhafid-bit/tcv-front-2, cloned in tc13DOXA/front, branch integration-front-back-ai)
+Decisions (2026-12-22, all "yes"; user has push rights on the front repo):
+- F1 keep pages/UI; replace DoxaContext internals with real API calls via new `front/src/api/` (backend DTOs + mappers to front types)
+- F2 manager AI assistant page + floating chat = real request assistant (chat → ready → submit with reason dropdown); classic form kept as fallback
+- F3 recruiter posting workspace in campaigns page (auto draft, terms, regenerate, approve/refuse, channel plan edit/approve, submit, publish); HR posting review
+- F4 backend `GET /api/v1/jobs` (published + open, public fields only) + candidate jobs page, PDF CV upload, apply
+- F5 hide from menu (code kept): messages, audit log, password reset, verify, 2FA, Google Calendar
+- F6 remove mock fallback/localStorage data for connected features; demo data = backend seed_demo
+- F7 `front/` in tc13DOXA/.gitignore (done)
+Base URL `VITE_API_BASE_URL=http://localhost:8000/api/v1`; toasts show backend `detail`.
+
+## Front checklist
+- [ ] B1 backend GET /jobs (+tests)
+- [ ] A1 src/api client + DTO types + mappers
+- [ ] A2 DoxaContext on real API (auth, requests, applications, interviews, notifications)
+- [ ] A3 manager assistant chat (page + floating)
+- [ ] A4 recruiter posting workspace + HR posting review
+- [ ] A5 candidate jobs page + CV upload + apply
+- [ ] A6 AI screening + CV search in recruiter screening / search pages
+- [ ] A7 hide unsupported menu items; `npm run build` clean; live test with local backend + seed
+- [ ] A8 commit + push front branch; commit plan

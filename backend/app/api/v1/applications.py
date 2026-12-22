@@ -10,6 +10,7 @@ from sqlmodel import select
 
 from app.core.dependencies import CurrentUser, SessionDep, require_permission
 from app.models import Application, ApplicationStatusHistory, CandidateDocument, CandidateProfile, JobPosting
+from app.models.job import JobPostingVersion
 from app.models.base import utcnow
 from app.models.enums import ApplicationStatus as S
 from app.models.enums import DocumentType, JobPostingStatus, NotificationType as NT
@@ -17,7 +18,9 @@ from app.models.user import Permission, User, UserRole
 from app.schemas.application import (
     ApplicationCreate,
     ApplicationDetail,
+    ApplicationListed,
     ApplicationRead,
+    ApplicationStaffListed,
     ApplicationStaffRead,
     HistoryRead,
 )
@@ -95,11 +98,25 @@ def submit(data: ApplicationCreate, session: SessionDep, user: Applicant, backgr
     return application
 
 
-@router.get("/me", response_model=list[ApplicationRead])
+def _titles(session, applications) -> dict:
+    """posting id -> title of its current version (one query for the whole list)."""
+    ids = {a.job_posting_id for a in applications}
+    if not ids:
+        return {}
+    rows = session.exec(select(JobPosting.id, JobPostingVersion.title)
+                        .join(JobPostingVersion, JobPostingVersion.id == JobPosting.current_version_id)
+                        .where(JobPosting.id.in_(ids))).all()
+    return dict(rows)
+
+
+@router.get("/me", response_model=list[ApplicationListed])
 def my_applications(session: SessionDep, user: Owner):
     candidate = profile_of(session, user)
-    return session.exec(select(Application).where(Application.candidate_id == candidate.id)
-                        .order_by(Application.submitted_at.desc())).all()
+    applications = session.exec(select(Application).where(Application.candidate_id == candidate.id)
+                                .order_by(Application.submitted_at.desc())).all()
+    titles = _titles(session, applications)
+    return [ApplicationListed(**ApplicationRead.model_validate(a).model_dump(), job_title=titles.get(a.job_posting_id))
+            for a in applications]
 
 
 @router.get("/me/{application_id}", response_model=ApplicationRead)
@@ -133,7 +150,7 @@ def withdraw(application_id: UUID, session: SessionDep, user: Owner):
     return application
 
 
-@router.get("", response_model=list[ApplicationStaffRead])
+@router.get("", response_model=list[ApplicationStaffListed])
 def list_applications(
     session: SessionDep,
     user: CurrentUser,
@@ -152,7 +169,16 @@ def list_applications(
         query = query.where(Application.status == status_filter)
     if job_posting_id:
         query = query.where(Application.job_posting_id == job_posting_id)
-    return session.exec(query.order_by(Application.submitted_at.desc()).offset(offset).limit(limit)).all()
+    applications = session.exec(query.order_by(Application.submitted_at.desc()).offset(offset).limit(limit)).all()
+    titles = _titles(session, applications)
+    people = dict(session.exec(
+        select(CandidateProfile.id, User).join(User, User.id == CandidateProfile.user_id)
+        .where(CandidateProfile.id.in_({a.candidate_id for a in applications}))).all())
+    return [ApplicationStaffListed(
+        **ApplicationStaffRead.model_validate(a).model_dump(), job_title=titles.get(a.job_posting_id),
+        candidate_name=people[a.candidate_id].full_name if a.candidate_id in people else None,
+        candidate_email=people[a.candidate_id].email if a.candidate_id in people else None,
+    ) for a in applications]
 
 
 @router.get("/{application_id}", response_model=ApplicationDetail)

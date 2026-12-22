@@ -30,6 +30,12 @@ class ApplicationRead(BaseModel):
     updated_at: datetime
 
 
+class ApplicationListed(ApplicationRead):
+    """What the candidate sees in their list (with the job title)."""
+
+    job_title: str | None = None
+
+
 class ApplicationStaffRead(ApplicationRead):
     recruiter_summary: str | None
     ai_screening: dict | None = None  # AI suggestions only (never shown to the candidate)
@@ -40,6 +46,14 @@ class ApplicationStaffRead(ApplicationRead):
     decided_by: UUID | None
     decided_at: datetime | None
     decision_comment: str | None
+
+
+class ApplicationStaffListed(ApplicationStaffRead):
+    """Staff list row: enough to show the row without one request per application."""
+
+    job_title: str | None = None
+    candidate_name: str | None = None
+    candidate_email: str | None = None
 
 
 class ApplicationDetail(ApplicationStaffRead):

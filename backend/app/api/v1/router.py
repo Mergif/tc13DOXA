@@ -7,6 +7,7 @@ from app.api.v1 import (
     candidates,
     evaluations,
     interviews,
+    jobs,
     notifications,
     postings,
     recruitment,
@@ -25,5 +26,6 @@ for module in (
     evaluations,
     notifications,
     ai,
+    jobs,
 ):
     api_router.include_router(module.router)

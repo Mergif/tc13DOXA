@@ -24,6 +24,7 @@ class UserRead(BaseModel):
     last_name: str
     role: UserRole
     is_active: bool
+    department: str | None = None
 
 class CandidateRegister(BaseModel):
     """Self sign-up. Always creates a CANDIDATE: there is no role field, and unknown

@@ -43,3 +43,5 @@ dist/
 *.tmp
 *.swp
 /backend/private_uploads/
+# Frontend: its own repository (qyhafid-bit/tcv-front-2), cloned here for local integration
+front/
