@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api_common import warn_if_auth_open
+from app.assessor_match.router import router as assessor_router
 from app.assistant.router import router as assistant_router
 from app.cv.router import router as cv_router
 from app.db import database_configured, init_db
@@ -46,6 +47,7 @@ app.include_router(screening_router)
 app.include_router(search_router)
 app.include_router(assistant_router)
 app.include_router(decision_router)
+app.include_router(assessor_router)
 
 
 @app.get("/health")

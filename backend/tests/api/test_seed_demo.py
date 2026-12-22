@@ -48,8 +48,12 @@ def test_without_ai_adds_users_requests_candidates_only(session):
 def test_with_ai_publishes_and_fills_every_stage(session, ai):
     report = seed_demo(session, ai)
     assert report["stopped"] is None, report["stopped"]
-    assert report["steps"][-2:] == ["published (deadline in 45 days)", "evaluation rubric prepared by the manager"]
-    assert [c[0] for c in ai.calls] == ["draft", "channels"]
+    assert report["steps"][-3:] == ["published (deadline in 45 days)", "evaluation rubric prepared by the manager",
+                                    "3 AI interview proposals for the shortlisted candidate"]
+    assert [c[0] for c in ai.calls] == ["draft", "channels", *["put_profile"] * 8, "suggest"]
+    assert report["assessor_profiles"] == 8 and len(ai.profiles) == 8
+    shortlisted = session.exec(select(Application).where(Application.status == ApplicationStatus.SHORTLISTED)).one()
+    assert shortlisted.interview_proposals["status"] == "ready"
 
     posting = session.exec(select(JobPosting)).one()
     assert posting.status == JobPostingStatus.PUBLISHED and posting.evaluation_rubric
@@ -61,7 +65,7 @@ def test_with_ai_publishes_and_fills_every_stage(session, ai):
         last = session.exec(select(ApplicationStatusHistory).where(ApplicationStatusHistory.application_id == app.id)
                             .order_by(ApplicationStatusHistory.changed_at.desc())).first()
         assert last.to_status == app.status
-    assert count(session, ScreeningReview) == 5 and count(session, Interview) == 2 and count(session, Evaluation) == 3
+    assert count(session, ScreeningReview) == 5 and count(session, Interview) == 2 and count(session, Evaluation) == 4
     assert count(session, CandidateDocument) == 12  # 6 CVs + 6 cover letters
     decided = session.exec(select(Application).where(Application.status == ApplicationStatus.PENDING_DECISION)).one()
     assert decided.recruiter_summary and decided.manager_decision is not None and decided.decided_by is None
@@ -72,7 +76,7 @@ def test_running_twice_adds_nothing(session, ai):
     again = seed_demo(session, ai)
     assert again["stopped"] is None and again["steps"] == []
     assert all(v == 0 for k, v in again.items() if k not in ("steps", "stopped"))
-    assert len(ai.calls) == 2  # the AI was not called again
+    assert len(ai.calls) == 11  # the AI was not called again (draft, channels, 8 profiles, proposals)
 
 
 def test_ai_down_keeps_the_rest_and_resumes_later(session, ai):

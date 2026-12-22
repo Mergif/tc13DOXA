@@ -28,7 +28,7 @@ from sqlmodel import Session, func, select
 from app.core.security import hash_password
 from app.integrations import object_storage
 from app.integrations.ai_client import AIClient, AIServiceError
-from app.integrations.ai_schemas import JobRequest, Terms
+from app.integrations.ai_schemas import AssessorProfileIn, JobRequest, Terms, Unavailability
 from app.models import (
     Application,
     ApplicationStatusHistory,
@@ -61,7 +61,7 @@ from app.models.enums import (
 )
 from app.models.recruitment import RecruitmentRequestStatus as RS
 from app.models.user import User, UserRole
-from app.services import channel_plans, posting_workflow, postings
+from app.services import assessor_proposals, channel_plans, posting_workflow, postings
 from app.services.errors import ServiceError
 
 DEFAULT_PASSWORD = "password123"
@@ -83,6 +83,33 @@ STAFF = {
     "coordinator": ("coordinator@doxa.local", "Internal", "Evaluator", UserRole.INTERNAL_EVALUATOR, "Human Resources"),
     "operational": ("operational@doxa.local", "Mehdi", "Evaluator", UserRole.OPERATIONAL_EVALUATOR, "Operations"),
     "operational2": ("lina.benali@doxa.local", "Lina", "Benali", UserRole.OPERATIONAL_EVALUATOR, "Finance"),
+    "operational3": ("yacine.ferhat@doxa.local", "Yacine", "Ferhat", UserRole.OPERATIONAL_EVALUATOR, "IT"),
+    "operational4": ("amel.zerrouki@doxa.local", "Amel", "Zerrouki", UserRole.OPERATIONAL_EVALUATOR, "Finance"),
+    "operational5": ("riad.belkacem@doxa.local", "Riad", "Belkacem", UserRole.OPERATIONAL_EVALUATOR, "Sales"),
+    "operational6": ("sofia.meziane@doxa.local", "Sofia", "Meziane", UserRole.OPERATIONAL_EVALUATOR,
+                     "Human Resources"),
+    "operational7": ("walid.cherif@doxa.local", "Walid", "Cherif", UserRole.OPERATIONAL_EVALUATOR, "IT"),
+    "operational8": ("nadia.kaci@doxa.local", "Nadia", "Kaci", UserRole.OPERATIONAL_EVALUATOR, "Marketing"),
+}
+
+# What each operational evaluator can assess (kept by the AI service, used to suggest evaluators).
+# unavailable: (days from now, length in days, reason)
+ASSESSOR_PROFILES = {
+    "operational": (["Power BI", "Excel", "Reporting", "Gestion des stocks"], ["français", "arabe"],
+                    "Responsable des opérations, tableaux de bord de suivi logistique.", []),
+    "operational2": (["Analyse financière", "Contrôle de gestion", "Excel", "Budget"], ["français", "anglais"],
+                     "Contrôleuse de gestion, explique les écarts aux managers.", [(1, 3, "congé")]),
+    "operational3": (["SQL", "Python", "Modélisation de données", "PostgreSQL"], ["français", "anglais"],
+                     "Lead data engineer, entretiens techniques data.", []),
+    "operational4": (["Audit", "Comptabilité", "IFRS"], ["français"], "Auditrice interne.", []),
+    "operational5": (["Négociation commerciale", "Prospection", "CRM"], ["français", "arabe"],
+                     "Directeur commercial régional.", [(2, 1, "salon professionnel")]),
+    "operational6": (["Communication", "Savoir-être", "Entretien comportemental"], ["français", "anglais", "arabe"],
+                     "Chargée de développement RH, évalue la communication et le savoir-être.", []),
+    "operational7": (["Power BI", "SQL", "DAX", "Data visualisation"], ["français", "anglais"],
+                     "Développeur BI senior.", [(0, 2, "formation")]),
+    "operational8": (["Marketing digital", "Communication", "Réseaux sociaux"], ["français", "anglais"],
+                     "Responsable marketing.", []),
 }
 
 CANDIDATES = [
@@ -486,10 +513,11 @@ def _walk(session: Session, app: Application, steps: list[tuple[AS, User | None,
     return at
 
 
-def _applications(session: Session, users: dict[str, User], cands: dict, posting: JobPosting, report: dict) -> None:
+def _applications(session: Session, users: dict[str, User], cands: dict, posting: JobPosting, report: dict) -> bool:
+    """False when already seeded (nothing added)."""
     if session.exec(select(func.count()).select_from(Application)
                     .where(Application.job_posting_id == posting.id)).one():
-        return  # already seeded
+        return False  # already seeded
     rec, mgr, hrd = users["recruiter"], users["manager"], users["hrd"]
     coord, ev1, ev2 = users["coordinator"], users["operational"], users["operational2"]
     criteria = [c["criterion"] for c in posting.evaluation_rubric]
@@ -592,6 +620,8 @@ def _applications(session: Session, users: dict[str, User], cands: dict, posting
                "Very fast on the SQL exercise; clear dashboard.")
     evaluation(iv, ev2, [4, 4, 3], EvaluationRecommendation.HIRE,
                "Solid technically; explanations a bit long for managers.")
+    evaluation(iv, users["operational3"], [5, 3, 4], EvaluationRecommendation.HIRE,
+               "Excellent SQL; Power BI less advanced than the CV suggests.")
     nour.recruiter_summary = (
         "Best candidate so far: both evaluators recommend hiring (strong hire / hire). "
         "Strengths: SQL, Power BI, banking context. Point to check: communication with non-technical managers.")
@@ -608,6 +638,36 @@ def _applications(session: Session, users: dict[str, User], cands: dict, posting
             "The manager selects Nour Hamidi for Data Analyst. Your final decision is needed.", report,
             application_id=nour.id)
     session.commit()
+    return True
+
+
+def _assessor_profiles_and_proposals(session: Session, ai: AIClient, user_ids: dict, posting_id: uuid.UUID,
+                                     report: dict) -> None:
+    """Profiles of the operational evaluators (AI service) and AI interview proposals for Lydia (shortlisted).
+    Best effort: the rest of the demo does not depend on it."""
+    now = _now().replace(minute=0, second=0, microsecond=0)
+    for key, (skills, languages, description, off) in ASSESSOR_PROFILES.items():
+        unavailable = [Unavailability(start=now + timedelta(days=d), end=now + timedelta(days=d + n), reason=r)
+                       for d, n, r in off]
+        try:
+            ai.put_assessor_profile(str(user_ids[key]), AssessorProfileIn(
+                skills=skills, languages=languages, description=description, unavailable=unavailable),
+                updated_by=str(user_ids["coordinator"]))
+            report["assessor_profiles"] += 1
+        except AIServiceError as exc:
+            report["steps"].append(f"evaluator profiles skipped ({exc.detail})")
+            return
+    lydia = session.exec(select(Application).where(Application.job_posting_id == posting_id,
+                                                   Application.status == AS.SHORTLISTED)).first()
+    if lydia is None:
+        return
+    try:
+        data = assessor_proposals.generate(session, ai, lydia.id, user_ids["coordinator"])
+        session.commit()
+        report["steps"].append(f"{len(data['options'])} AI interview proposals for the shortlisted candidate")
+    except (AIServiceError, ServiceError) as exc:
+        session.rollback()
+        report["steps"].append(f"AI interview proposals skipped ({getattr(exc, 'detail', exc)})")
 
 
 # --------------------------------------------------------------------------- #
@@ -617,7 +677,7 @@ def seed_demo(session: Session, ai: AIClient | None = None, password: str = DEFA
     report: dict = {k: 0 for k in (
         "users", "recruitment_requests", "candidate_profiles", "candidate_documents", "notifications",
         "applications", "application_status_history", "screening_reviews", "interviews", "evaluations",
-        "stored_files")}
+        "stored_files", "assessor_profiles")}
     report["steps"], report["stopped"] = [], None
     password_hash = hash_password(password)
 
@@ -639,7 +699,9 @@ def seed_demo(session: Session, ai: AIClient | None = None, password: str = DEFA
     if posting is not None:
         users = {k: session.get(User, i) for k, i in user_ids.items()}
         cands = {k: (session.get(User, u.id), session.get(CandidateProfile, p.id)) for k, (u, p) in cands.items()}
-        _applications(session, users, cands, posting, report)
+        posting_id = posting.id
+        if _applications(session, users, cands, posting, report):
+            _assessor_profiles_and_proposals(session, ai, user_ids, posting_id, report)
     return report
 
 

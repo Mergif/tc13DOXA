@@ -33,6 +33,8 @@ class Application(SQLModel, table=True):
         CheckConstraint("(decided_by IS NULL) = (decided_at IS NULL)", name="ck_applications_decision_pair"),
         CheckConstraint("ai_screening IS NULL OR jsonb_typeof(ai_screening) = 'object'",
                         name="ck_applications_ai_screening"),
+        CheckConstraint("interview_proposals IS NULL OR jsonb_typeof(interview_proposals) = 'object'",
+                        name="ck_applications_interview_proposals"),
         CheckConstraint(
             "(manager_decision IS NULL) = (manager_decision_by IS NULL) "
             "AND (manager_decision_by IS NULL) = (manager_decision_at IS NULL)",
@@ -74,6 +76,10 @@ class Application(SQLModel, table=True):
     decision_comment: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     # AI suggestions only (never a decision): {"cv": CV indexing state, "screening": last AI screening}.
     ai_screening: dict[str, Any] | None = jsonb_field(nullable=True)
+    # AI "panel + time slot" suggestions for the interview (step 7); the internal evaluator confirms one.
+    # {"status", "generated_at", "interview_type", "reschedule_of", "options": [...], "ranking", "uncovered",
+    #  "warnings", "error"}
+    interview_proposals: dict[str, Any] | None = jsonb_field(nullable=True)
     updated_at: datetime = updated_at_field()
 
 

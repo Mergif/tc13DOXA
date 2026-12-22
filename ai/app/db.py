@@ -67,6 +67,36 @@ class CVChunk(Base):
     tsv = mapped_column(TSVECTOR, Computed("to_tsvector('simple', text || ' ' || quote)", persisted=True))
 
 
+class AssessorProfileRow(Base):
+    """What an operational assessor can evaluate, and when they cannot (the backend has no such data).
+    assessor_id = the backend user id. Edited by the assessor or the evaluation coordinator, through the backend."""
+
+    __tablename__ = "assessor_profile"
+    __table_args__ = {"schema": SCHEMA}
+
+    assessor_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    skills: Mapped[list] = mapped_column(JSONB, default=list)          # ["Négociation", "Excel", ...]
+    description: Mapped[str] = mapped_column(Text, default="")         # free text: background, domains
+    languages: Mapped[list] = mapped_column(JSONB, default=list)       # ["français", "anglais"]
+    unavailable: Mapped[list] = mapped_column(JSONB, default=list)     # [{"start", "end", "reason"}] ISO datetimes
+    updated_by: Mapped[str] = mapped_column(String(64), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class AssessorSkillRow(Base):
+    """One embedded piece of an assessor profile (a skill, a language, the description): matched to rubric criteria."""
+
+    __tablename__ = "assessor_skill"
+    __table_args__ = {"schema": SCHEMA}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    assessor_id: Mapped[str] = mapped_column(
+        ForeignKey(f"{SCHEMA}.assessor_profile.assessor_id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))        # skill, language, description
+    text: Mapped[str] = mapped_column(Text)
+    embedding = mapped_column(Vector(EMBED_DIM))
+
+
 _engine = None
 
 

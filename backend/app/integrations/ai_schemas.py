@@ -6,6 +6,7 @@ and, above all, what we receive before anything is saved. They contain no AI
 logic. If the AI team changes a shape, update it here.
 """
 
+from datetime import datetime
 from enum import Enum
 from typing import Literal
 
@@ -329,3 +330,129 @@ class SearchResponse(_Contract):
     hits: list[SearchHit]
     tokens: int = Field(ge=0)
     warnings: list[str] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- #
+# Assessor suggestions (ai/app/assessor_match/schema.py) - step 7
+# --------------------------------------------------------------------------- #
+class Interval(BaseModel):
+    start: datetime
+    end: datetime
+
+
+class SuggestCriterion(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = ""
+    weight: float = Field(gt=0, le=100)
+
+
+class PastEvaluation(BaseModel):
+    criteria: list[str] = Field(default_factory=list)
+    department: str = ""
+    submitted_at: datetime | None = None
+    late: bool = False
+
+
+class SuggestAssessor(BaseModel):
+    id: str
+    name: str = ""
+    department: str = ""
+    upcoming_load: int = Field(default=0, ge=0)
+    busy: list[Interval] = Field(default_factory=list)
+    history: list[PastEvaluation] = Field(default_factory=list)
+
+
+class SuggestRequest(BaseModel):
+    criteria: list[SuggestCriterion] = Field(min_length=1)
+    interview_type: Literal["interview", "test", "role_play"] = "interview"
+    language: Language = "fr"
+    job_department: str = ""
+    candidate_busy: list[Interval] = Field(default_factory=list)
+    assessors: list[SuggestAssessor] = Field(min_length=1)
+    fixed_panel: list[str] | None = None
+    k: int = Field(default=3, ge=1, le=5)
+
+
+class CriterionCoverage(_Contract):
+    criterion: str
+    weight: float
+    match: float
+    covered_by: list[str] = Field(default_factory=list)
+
+
+class SuggestOption(_Contract):
+    rank: int
+    evaluator_ids: list[str] = Field(min_length=1)
+    evaluator_names: list[str] = Field(default_factory=list)
+    starts_at: datetime
+    ends_at: datetime
+    score: float
+    coverage: float
+    criteria: list[CriterionCoverage] = Field(default_factory=list)
+    reason: str = ""
+
+
+class SuggestRank(_Contract):
+    id: str
+    name: str = ""
+    score: float
+    coverage: float
+    history: float
+    load: float
+    has_profile: bool = False
+    similar_evaluations: int = 0
+
+
+class SuggestResponse(_Contract):
+    options: list[SuggestOption]
+    ranking: list[SuggestRank] = Field(default_factory=list)
+    uncovered: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class Unavailability(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start: datetime
+    end: datetime
+    reason: str = Field(default="", max_length=200)
+
+    @model_validator(mode="after")
+    def order(self):
+        if self.start.tzinfo is None or self.end.tzinfo is None:
+            raise ValueError("datetimes must include a timezone")
+        if self.end <= self.start:
+            raise ValueError("end must be after start")
+        return self
+
+
+class AssessorProfileIn(BaseModel):
+    """What an operational assessor can evaluate and when they cannot (stored by the AI service)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    skills: list[str] = Field(default_factory=list, max_length=40)
+    description: str = Field(default="", max_length=2000)
+    languages: list[str] = Field(default_factory=list, max_length=10)
+    unavailable: list[Unavailability] = Field(default_factory=list, max_length=100)
+
+
+class AssessorProfile(_Contract):
+    assessor_id: str
+    skills: list[str] = Field(default_factory=list)
+    description: str = ""
+    languages: list[str] = Field(default_factory=list)
+    unavailable: list[Unavailability] = Field(default_factory=list)
+    updated_by: str = ""
+    updated_at: datetime | None = None
+
+
+class UnavailabilityConflict(_Contract):
+    assessor_id: str
+    start: datetime
+    end: datetime
+    reason: str = ""
+
+
+class UnavailabilityResult(_Contract):
+    conflicts: list[UnavailabilityConflict] = Field(default_factory=list)
