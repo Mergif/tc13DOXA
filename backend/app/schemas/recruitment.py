@@ -47,8 +47,10 @@ class RecruitmentRequestCreate(BaseModel):
     department: str = Field(min_length=1, max_length=100, examples=["Engineering"])
     number_of_positions: int = Field(gt=0, le=1000, examples=[2])
     # Structured version of the request in the AI service's format (produced by
-    # the AI request assistant). Optional here, required to draft a job posting.
+    # the AI request assistant). Optional: without it, it is derived from the fields above.
     job_request: JobRequest | None = None
+    # For the evaluators only (see RecruitmentRequestRead).
+    evaluation_conditions: str | None = Field(default=None, max_length=4000)
 
     @field_validator("title", "description", "responsibilities", "department")
     @classmethod
@@ -74,6 +76,7 @@ class RecruitmentRequestRead(BaseModel):
     number_of_positions: int | None
     job_request: dict | None
     assistant: dict | None = None
+    evaluation_conditions: str | None = None  # only filled for the author of the request
     requested_by: UUID
     status: RecruitmentRequestStatus
     hr_comment: str | None
@@ -120,3 +123,4 @@ class AssistantSubmit(BaseModel):
 
     reason: RequestReason = Field(examples=[RequestReason.NEW_POSITION])
     department: str | None = Field(default=None, max_length=100)
+    evaluation_conditions: str | None = Field(default=None, max_length=4000)  # None = keep the current ones

@@ -58,8 +58,25 @@ def test_posting_needs_approved_request(client, recruiter, make, session):
     assert r.status_code == 409 and "approved" in r.json()["detail"]
 
 
-def test_posting_needs_job_request(client, recruiter, make):
+def test_posting_from_a_classic_form_request(client, recruiter, make, session):
+    """No job_request: it is derived from the form fields, without inventing a city."""
+    from app.services.postings import job_request_of
+
     request = make.approved_request()
+    request.responsibilities = "- Build dashboards\n\n- Check data quality"
+    request.required_skills = [{"name": "SQL", "essential": True}, {"name": "Power BI", "essential": False}]
+    session.flush()
+    r = client.post("/api/v1/postings", json={"recruitment_request_id": str(request.id)}, headers=recruiter)
+    assert r.status_code == 201, r.text
+    job = job_request_of(request)
+    assert [x.text for x in job.responsibilities] == ["Build dashboards", "Check data quality"]
+    assert [(q.id, q.label, q.level.value) for q in job.requirements] == [
+        ("q1", "SQL", "MUST_HAVE"), ("q2", "Power BI", "TEACHABLE")]
+    assert job.positions == []
+
+
+def test_posting_refuses_an_invalid_job_request(client, recruiter, make):
+    request = make.approved_request(job_request={"requirements": [{"id": "q1"}]})
     r = client.post("/api/v1/postings", json={"recruitment_request_id": str(request.id)}, headers=recruiter)
     assert r.status_code == 422 and "job_request" in r.json()["detail"]
 

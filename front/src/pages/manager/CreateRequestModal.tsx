@@ -20,10 +20,10 @@ export const CreateRequestModal: React.FC<Props> = ({ open, onClose }) => {
   const [reason, setReason] = useState('');
   const [evaluationConditions, setEvaluationConditions] = useState('');
   const [minExp, setMinExp] = useState(1);
-  const [skills, setSkills] = useState<SkillRequirement[]>([
-    { id: 'ns-1', name: 'Core Domain Expertise', category: 'essential', level: 'Intermediate', weight: 5 },
-    { id: 'ns-2', name: 'Internal CRM / Tooling', category: 'trainable', level: 'Beginner', weight: 2 },
-  ]);
+  const [skills, setSkills] = useState<SkillRequirement[]>([]);
+  const [responsibilities, setResponsibilities] = useState('');
+  const duties = responsibilities.split('\n').map((s) => s.replace(/^[-•*]\s*/, '').trim()).filter(Boolean);
+  const complete = duties.length > 0 && skills.some((s) => s.category === 'essential');
   const [newSkillName, setNewSkillName] = useState('');
   const [newSkillCat, setNewSkillCat] = useState<'essential' | 'trainable'>('essential');
 
@@ -52,6 +52,7 @@ export const CreateRequestModal: React.FC<Props> = ({ open, onClose }) => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!complete) return;
     const payload = {
       title,
       department,
@@ -60,9 +61,9 @@ export const CreateRequestModal: React.FC<Props> = ({ open, onClose }) => {
       urgency,
       targetStartDate,
       reason,
-      responsibilities: [`Lead core deliverables for ${title}`, 'Collaborate cross-functionally'],
+      responsibilities: duties,
       minExperienceYears: minExp,
-      languages: ['French', 'English'],
+      languages: [],
       skills,
       evaluationConditions: evaluationConditions.trim() || undefined,
     };
@@ -167,6 +168,18 @@ export const CreateRequestModal: React.FC<Props> = ({ open, onClose }) => {
         </div>
 
         <div>
+          <label className="block text-[13px] font-semibold mb-1">Responsibilities * (one per line)</label>
+          <textarea
+            required
+            rows={3}
+            value={responsibilities}
+            onChange={(e) => setResponsibilities(e.target.value)}
+            placeholder={'Build the monthly sales dashboards\nCheck data quality with the finance team'}
+            className="w-full p-3 rounded-[10px] border border-[#eeeeee] text-[13px]"
+          />
+        </div>
+
+        <div>
           <label className="block text-[13px] font-semibold mb-1">
             Evaluation conditions{' '}
             <span className="text-[11px] font-normal text-[#8a8a8a]">
@@ -184,7 +197,7 @@ export const CreateRequestModal: React.FC<Props> = ({ open, onClose }) => {
 
         <div className="p-3.5 rounded-[12px] bg-[#fafafa] border border-[#eeeeee]">
           <label className="block text-[13px] font-bold mb-2">
-            Required Skills (Click badge to toggle Essential vs Trainable)
+            Required Skills * (at least one essential; click a badge to toggle)
           </label>
           <div className="flex flex-wrap gap-2 mb-3">
             {skills.map((s) => (
@@ -239,7 +252,7 @@ export const CreateRequestModal: React.FC<Props> = ({ open, onClose }) => {
           <DoxaButton type="button" variant="outline" onClick={onClose}>
             Cancel
           </DoxaButton>
-          <DoxaButton type="submit">Submit to RH</DoxaButton>
+          <DoxaButton type="submit" disabled={!complete}>Submit to RH</DoxaButton>
         </div>
       </form>
     </ModalDialog>

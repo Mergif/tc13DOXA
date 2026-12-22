@@ -1,23 +1,19 @@
 import React, { useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileCheck } from 'lucide-react';
 import { useDoxa } from '../../context/DoxaContext';
+import { EvaluationList } from '../../components/EvaluationList';
+import { InterviewForm } from '../../components/InterviewForm';
+import { useEvaluationSummaries } from '../../api/useEvaluationSummaries';
 import { DoxaButton, DoxaCard, PageHeader, StatusBadge } from '../../components/ui';
 
 export const DrhFinalDecisionsPage: React.FC = () => {
   const { candidates, drhFinalDecideCandidate } = useDoxa();
-  const [finalComment, setFinalComment] = useState('');
-
-  const handleDecision = async (
-    candidateId: string,
-    decision: 'approved' | 'rejected' | 'additional_interview',
-    comment: string
-  ) => {
-    drhFinalDecideCandidate(candidateId, decision, comment);
-    setFinalComment('');
-  };
+  const [comments, setComments] = useState<Record<string, string>>({});
+  const [planning, setPlanning] = useState<string | null>(null);
 
   // Waiting for the final decision: sent by the recruiter (the manager gives their position first).
   const pendingFinalCandidates = candidates.filter((c) => c.backendStatus === 'pending_decision');
+  const evals = useEvaluationSummaries(pendingFinalCandidates.map((c) => c.id));
 
   return (
     <div>
@@ -38,15 +34,17 @@ export const DrhFinalDecisionsPage: React.FC = () => {
       ) : (
         <div className="space-y-4">
           {pendingFinalCandidates.map((c) => {
-          const hasDivergence =
-            c.evaluations.length > 0 && c.managerOpinion?.decision === 'rejected';
+          const manager = c.managerOpinion?.decision;
+          const average = evals[c.id]?.average_score;
+          const hasDivergence = !!manager && average != null && (manager === 'approved') !== average >= 50;
+          const comment = (comments[c.id] ?? '').trim();
           return (
             <DoxaCard key={c.id} className="space-y-3">
               <div className="flex flex-wrap justify-between items-start gap-3">
                 <div>
                   <h3 className="text-[18px] font-bold">{c.candidateName}</h3>
                   <p className="text-[13px] text-[#8a8a8a]">
-                    {c.jobTitle} · AI Match: {c.aiMatchScore}% · Stage: {c.stage.toUpperCase()}
+                    {c.jobTitle} · AI Match: {c.aiScreening?.screening ? `${c.aiMatchScore}%` : 'not screened'} · Stage: {c.stage.toUpperCase()}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -76,55 +74,52 @@ export const DrhFinalDecisionsPage: React.FC = () => {
                     : 'Pending Manager review'}
                 </div>
                 <div className="p-3 rounded-[12px] bg-[#fafafa] border border-[#eeeeee]">
-                  <strong>Evaluator Rubrics ({c.evaluations.length}):</strong>{' '}
-                  {c.evaluations.length > 0
-                    ? c.evaluations
-                        .map((e) => `${e.evaluatorName}: ${e.overallScore}/5 (${e.recommendation})`)
-                        .join(' | ')
-                    : 'No evaluations submitted yet'}
+                  <strong>Recruiter summary:</strong> {c.recruiterSummary || '—'}
                 </div>
+              </div>
+              <div>
+                <h4 className="text-[14px] font-bold mb-2">Evaluations</h4>
+                <EvaluationList summary={evals[c.id]} />
               </div>
 
               {hasDivergence && (
                 <div className="p-3 rounded-[12px] bg-[#fdebdd] text-[13px] flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-[#f5a25d] shrink-0" />
                   <span>
-                    Evaluator scored positively while Manager disagreed — consider requesting an
-                    additional joint interview.
+                    The evaluators' average and the manager's position point in different directions: discuss it,
+                    or plan an additional interview.
                   </span>
                 </div>
               )}
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <input
-                  value={finalComment}
-                  onChange={(e) => setFinalComment(e.target.value)}
+                  value={comments[c.id] ?? ''}
+                  onChange={(e) => setComments({ ...comments, [c.id]: e.target.value })}
                   placeholder="Optional DRH decision note..."
                   className="flex-1 min-w-[220px] h-[38px] px-3 rounded-[10px] border border-[#eeeeee] text-[13px]"
                 />
-                <DoxaButton
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    handleDecision(
-                      c.id,
-                      'approved',
-                      finalComment || 'Final HR approval granted; offer letter triggered.'
-                    )
-                  }
-                >
+                <DoxaButton size="sm" variant="secondary" disabled={manager !== 'approved'} onClick={() => drhFinalDecideCandidate(c.id, 'approved', comment)}>
                   <FileCheck className="w-4 h-4" /> Final Hire Approval
                 </DoxaButton>
-                <DoxaButton
-                  size="sm"
-                  variant="danger"
-                  onClick={() =>
-                    handleDecision(c.id, 'rejected', finalComment || 'Closed without hire.')
-                  }
-                >
+                <DoxaButton size="sm" variant="danger" disabled={manager !== 'rejected'} onClick={() => drhFinalDecideCandidate(c.id, 'rejected', comment)}>
                   Do Not Hire
                 </DoxaButton>
+                <DoxaButton size="sm" variant="outline" onClick={() => setPlanning(planning === c.id ? null : c.id)}>
+                  Additional interview
+                </DoxaButton>
               </div>
+              <p className="text-[12px] text-[#8a8a8a]">
+                {manager
+                  ? `Both must agree: the manager's position is "${manager === 'approved' ? 'hire' : 'do not hire'}".`
+                  : 'Waiting for the manager: they give their position first, then you record the final decision.'}
+              </p>
+              {planning === c.id && (
+                <div className="p-3 rounded-[12px] border border-[#eeeeee] space-y-2">
+                  <p className="text-[13px]">The candidate goes back to the interviews; the manager will give a new position afterwards.</p>
+                  <InterviewForm candidate={c} />
+                </div>
+              )}
             </DoxaCard>
           );
         })}

@@ -4,6 +4,7 @@ Her two flow tests (application -> screening, interview -> final decision) rewri
 PostgreSQL and job_postings, plus the rules around them."""
 
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
 import pytest
 from sqlmodel import select
@@ -300,3 +301,103 @@ def test_interview_input_rules(client, as_, posting, staff):
     assert client.post(f"{API}/interviews", json=past, headers=coord).status_code == 422
     candidate_headers, _ = as_(UserRole.CANDIDATE)
     assert client.post(f"{API}/interviews", json=past, headers=candidate_headers).status_code == 403
+
+
+# --------------------------------------------------------------------------- #
+# Evaluators drop out / are replaced, evaluation conditions, information requests
+# --------------------------------------------------------------------------- #
+def planned_interview(client, staff, app_id, evaluator_ids, hours=24):
+    r = client.post(f"{API}/interviews", headers=staff["coordinator"], json={
+        "application_id": app_id, "interview_mode": "phone", "starts_at": at(hours), "ends_at": at(hours + 1),
+        "evaluator_ids": [str(i) for i in evaluator_ids]})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_evaluator_declares_unavailable_and_is_replaced(client, as_, posting, staff, session):
+    headers, _, app_id = shortlisted(client, as_, posting, staff)
+    (e1_h, e1), (e2_h, e2) = as_(UserRole.OPERATIONAL_EVALUATOR), as_(UserRole.OPERATIONAL_EVALUATOR)
+    coordinator = staff["coordinator"]
+    url = f"{API}/interviews/{planned_interview(client, staff, app_id, [e1.id])['id']}"
+    assert client.post(f"{url}/confirm", headers=headers).status_code == 200
+
+    body = {"reason": "Client emergency", "proposed_slot": "Monday 10:00"}
+    assert client.post(f"{url}/unavailable", json=body, headers=e2_h).status_code == 404  # not on this interview
+    assert client.post(f"{url}/unavailable", json=body, headers=headers).status_code == 404  # the candidate
+    assert client.post(f"{url}/unavailable", json=body, headers=e1_h).status_code == 204
+    assert client.get(f"{API}/interviews/me", headers=e1_h).json() == []
+    assert client.get(url, headers=coordinator).json()["evaluator_ids"] == []
+    notes = [n["message"] for n in client.get(f"{API}/notifications/me", headers=coordinator).json()]
+    assert any("Client emergency" in n and "Monday 10:00" in n for n in notes)
+
+    # replaced without moving the interview: the candidate's confirmation stays
+    r = client.put(f"{url}/evaluators", json={"evaluator_ids": [str(e2.id)]}, headers=coordinator)
+    assert r.status_code == 200 and r.json()["evaluator_ids"] == [str(e2.id)] and r.json()["status"] == "confirmed"
+    # moved and handed back to the first evaluator in one call
+    r = client.post(f"{url}/reschedule", headers=coordinator, json={
+        "starts_at": at(48), "ends_at": at(49), "evaluator_ids": [str(e1.id)]})
+    assert r.status_code == 200, r.text
+    assert r.json()["evaluator_ids"] == [str(e1.id)] and r.json()["status"] == "scheduled"
+    assert client.get(f"{API}/interviews/me", headers=e2_h).json() == []
+    assert client.put(f"{url}/evaluators", json={"evaluator_ids": []}, headers=coordinator).status_code == 422
+    assert client.put(f"{url}/evaluators", json={"evaluator_ids": [str(e2.id)]}, headers=e1_h).status_code == 403
+
+
+def test_replacement_must_be_free_and_interview_needs_an_evaluator(client, as_, posting, staff, session):
+    _, _, app1 = shortlisted(client, as_, posting, staff)
+    _, _, app2 = shortlisted(client, as_, posting, staff)
+    (e1_h, e1), (_, e2) = as_(UserRole.OPERATIONAL_EVALUATOR), as_(UserRole.OPERATIONAL_EVALUATOR)
+    first = planned_interview(client, staff, app1, [e1.id])
+    planned_interview(client, staff, app2, [e2.id])
+    url = f"{API}/interviews/{first['id']}"
+    r = client.put(f"{url}/evaluators", json={"evaluator_ids": [str(e2.id)]}, headers=staff["coordinator"])
+    assert r.status_code == 409 and "another interview" in r.json()["detail"]
+
+    assert client.post(f"{url}/unavailable", json={"reason": "Sick"}, headers=e1_h).status_code == 204
+    interview = session.get(Interview, UUID(first["id"]))
+    session.refresh(interview)
+    interview.scheduled_start = datetime.now(timezone.utc) - timedelta(hours=1)
+    session.commit()
+    r = client.post(f"{url}/complete", headers=staff["coordinator"])
+    assert r.status_code == 409 and "no evaluator" in r.json()["detail"]
+
+
+def test_evaluation_conditions_are_only_for_the_author_and_evaluators(client, as_, posting, staff, session):
+    r = client.post(f"{API}/recruitment/requests", headers=staff["manager"], json={
+        "title": "Analyst", "description": "Growth", "reason": "new_position", "responsibilities": "- Reports",
+        "required_skills": [{"name": "SQL"}], "department": "IT", "number_of_positions": 1,
+        "evaluation_conditions": "Test SQL live"})
+    assert r.status_code == 201 and r.json()["evaluation_conditions"] == "Test SQL live"
+    url = f"{API}/recruitment/requests"
+    for who, expected in (("manager", "Test SQL live"), ("recruiter", None), ("hrd", None)):
+        listed = next(x for x in client.get(url, headers=staff[who]).json() if x["id"] == r.json()["id"])
+        assert listed["evaluation_conditions"] == expected
+        assert client.get(f"{url}/{r.json()['id']}", headers=staff[who]).json()["evaluation_conditions"] == expected
+    approved = client.post(f"{url}/{r.json()['id']}/approve", json={}, headers=staff["hrd"])
+    assert approved.status_code == 200 and approved.json()["evaluation_conditions"] is None
+
+    session.get(RecruitmentRequest, posting.recruitment_request_id).evaluation_conditions = "Ask about teamwork"
+    session.commit()
+    headers, _, app_id = shortlisted(client, as_, posting, staff)
+    evaluator_h, evaluator = as_(UserRole.OPERATIONAL_EVALUATOR)
+    interview = planned_interview(client, staff, app_id, [evaluator.id])
+    for h, expected in ((staff["coordinator"], "Ask about teamwork"), (evaluator_h, "Ask about teamwork"),
+                        (staff["recruiter"], None), (staff["hrd"], None), (headers, None)):
+        assert client.get(f"{API}/interviews/{interview['id']}", headers=h).json()["evaluation_conditions"] == expected
+
+
+def test_information_request_reaches_the_candidate_and_back(client, as_, posting, staff):
+    headers, _ = new_candidate(client, as_)
+    app_id = apply(client, headers, posting)["id"]
+    rec = staff["recruiter"]
+    r = client.post(f"{API}/applications/{app_id}/request-information", json={"reason": "Send your diploma"}, headers=rec)
+    assert r.status_code == 200 and r.json()["status"] == "needs_information"
+    assert client.get(f"{API}/applications/me", headers=headers).json()[0]["information_request"] == "Send your diploma"
+    r = upload(client, headers, "diploma.pdf", document_type="diploma", url=f"{API}/applications/me/{app_id}/documents")
+    assert r.status_code == 201, r.text
+    assert any(n["title"] == "Information received"
+               for n in client.get(f"{API}/notifications/me", headers=rec).json())
+    names = [d["original_filename"] for d in client.get(f"{API}/applications/{app_id}", headers=rec).json()["documents"]]
+    assert "diploma.pdf" in names
+    client.post(f"{API}/applications/{app_id}/reviews", json={"result": "shortlist", "score": 70}, headers=rec)
+    assert client.get(f"{API}/applications/me", headers=headers).json()[0]["information_request"] is None

@@ -71,6 +71,8 @@ class RecruitmentRequest(SQLModel, table=True):
     job_request: dict[str, Any] | None = jsonb_field(nullable=True)
     # Chat with the AI request assistant: {"history", "missing", "ready", "quick_replies"}.
     assistant: dict[str, Any] | None = jsonb_field(nullable=True)
+    # Manager's instructions to the evaluators: hidden from the recruiter, HR and the candidate.
+    evaluation_conditions: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     department: str | None = Field(default=None, max_length=100, nullable=True)
     number_of_positions: int | None = Field(default=None, gt=0, nullable=True)
 

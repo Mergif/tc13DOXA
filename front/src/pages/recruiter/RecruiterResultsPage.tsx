@@ -2,10 +2,9 @@ import React, { useState } from 'react';
 import { CheckCircle2, Send } from 'lucide-react';
 import { useDoxa } from '../../context/DoxaContext';
 import { DoxaButton, DoxaCard, PageHeader, StatusBadge } from '../../components/ui';
+import { EvaluationList } from '../../components/EvaluationList';
 import * as B from '../../api/backend';
 import { useEvaluationSummaries } from '../../api/useEvaluationSummaries';
-
-const REC = { strong_hire: 'Strong hire', hire: 'Hire', no_hire: 'No hire', strong_no_hire: 'Strong no hire' } as const;
 
 export const RecruiterResultsPage: React.FC = () => {
   const { candidates, act } = useDoxa();
@@ -41,16 +40,8 @@ export const RecruiterResultsPage: React.FC = () => {
                     <h3 className="text-[17px] font-bold">{c.candidateName}</h3>
                     <p className="text-[13px] text-[#8a8a8a]">{c.jobTitle}</p>
                   </div>
-                  {s?.average_score != null && <StatusBadge status="approved" label={`Average ${s.average_score.toFixed(1)}/5 · ${s.evaluation_count} evaluation(s)`} />}
                 </div>
-                {s?.evaluations
-                  .filter((e) => e.status === 'submitted')
-                  .map((e) => (
-                    <div key={e.id} className="text-[13px] p-2.5 rounded-[8px] bg-[#fafafa] border border-[#eeeeee]">
-                      <strong>{e.recommendation ? REC[e.recommendation] : '—'}</strong> · {e.overall_score ?? '—'}/5
-                      {e.comments && <div className="text-[#6e6c67]">{e.comments}</div>}
-                    </div>
-                  ))}
+                <EvaluationList summary={s} />
                 <textarea
                   rows={3}
                   value={text}

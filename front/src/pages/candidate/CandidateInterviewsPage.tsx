@@ -41,14 +41,16 @@ export const CandidateInterviewsPage: React.FC = () => {
         interviews={myInterviews}
         renderActions={(intv) => (
           <>
-            {intv.status !== 'confirmed' && (
+            {intv.status === 'scheduled' && (
               <DoxaButton size="sm" onClick={() => handleConfirm(intv.id)}>
                 <CheckCircle2 className="w-4 h-4" /> Confirm Attendance
               </DoxaButton>
             )}
-            <DoxaButton size="sm" variant="outline" onClick={() => setReschedTarget(intv)}>
-              Request Another Date
-            </DoxaButton>
+            {(intv.status === 'scheduled' || intv.status === 'confirmed') && (
+              <DoxaButton size="sm" variant="outline" onClick={() => setReschedTarget(intv)}>
+                Request Another Date
+              </DoxaButton>
+            )}
           </>
         )}
       />

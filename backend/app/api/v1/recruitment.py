@@ -47,6 +47,14 @@ def _can_view_request(user: User, request: RecruitmentRequest) -> bool:
     return user.can(Permission.JOB_REQUEST_VIEW_OWN) and request.requested_by == user.id
 
 
+def _read(user: User, request: RecruitmentRequest) -> RecruitmentRequestRead:
+    """The evaluation conditions are for the evaluators: other staff never see them here."""
+    data = RecruitmentRequestRead.model_validate(request)
+    if request.requested_by != user.id:
+        data.evaluation_conditions = None
+    return data
+
+
 def _require_hr_director(user: User) -> None:
     # The permission dependency is authoritative; this explicit role guard also
     # protects the policy if role permissions are changed unintentionally.
@@ -124,7 +132,7 @@ def create_request(
 
 
 @router.get("/requests", response_model=list[RecruitmentRequestRead])
-def list_requests(session: SessionDep, user: CurrentUser) -> list[RecruitmentRequest]:
+def list_requests(session: SessionDep, user: CurrentUser) -> list[RecruitmentRequestRead]:
     if user.can(Permission.JOB_REQUEST_VIEW_ALL):
         statement = select(RecruitmentRequest).where(
             (RecruitmentRequest.status != RecruitmentRequestStatus.DRAFT) | (RecruitmentRequest.requested_by == user.id)
@@ -134,15 +142,15 @@ def list_requests(session: SessionDep, user: CurrentUser) -> list[RecruitmentReq
     else:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions")
 
-    return list(session.exec(statement.order_by(RecruitmentRequest.created_at.desc())).all())
+    return [_read(user, r) for r in session.exec(statement.order_by(RecruitmentRequest.created_at.desc())).all()]
 
 
 @router.get("/requests/{request_id}", response_model=RecruitmentRequestRead)
-def read_request(request_id: UUID, session: SessionDep, user: CurrentUser) -> RecruitmentRequest:
+def read_request(request_id: UUID, session: SessionDep, user: CurrentUser) -> RecruitmentRequestRead:
     request = _get_request_or_404(session, request_id)
     if not _can_view_request(user, request):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions")
-    return request
+    return _read(user, request)
 
 
 @router.post("/requests/{request_id}/approve", response_model=RecruitmentRequestRead)
@@ -153,11 +161,11 @@ def approve_request(
     user: DecisionPermissionUser,
     background: BackgroundTasks,
     runner: JobRunnerDep,
-) -> RecruitmentRequest:
+) -> RecruitmentRequestRead:
     request = _decide(session, request_id, user, RecruitmentRequestStatus.APPROVED, payload)
     # Q4: the posting and its first AI draft are prepared after the answer (HR does not wait).
     background.add_task(ai_jobs.draft_posting_after_approval, runner, request.id, user.id)
-    return request
+    return _read(user, request)
 
 
 @router.post("/requests/{request_id}/reject", response_model=RecruitmentRequestRead)
@@ -166,8 +174,8 @@ def reject_request(
     payload: RecruitmentRequestDecision,
     session: SessionDep,
     user: DecisionPermissionUser,
-) -> RecruitmentRequest:
-    return _decide(session, request_id, user, RecruitmentRequestStatus.REJECTED, payload)
+) -> RecruitmentRequestRead:
+    return _read(user, _decide(session, request_id, user, RecruitmentRequestStatus.REJECTED, payload))
 
 
 @router.post("/requests/{request_id}/clarification", response_model=RecruitmentRequestRead)
@@ -176,8 +184,8 @@ def request_clarification(
     payload: RecruitmentRequestDecision,
     session: SessionDep,
     user: DecisionPermissionUser,
-) -> RecruitmentRequest:
-    return _decide(session, request_id, user, RecruitmentRequestStatus.NEEDS_CLARIFICATION, payload)
+) -> RecruitmentRequestRead:
+    return _read(user, _decide(session, request_id, user, RecruitmentRequestStatus.NEEDS_CLARIFICATION, payload))
 
 
 # --------------------------------------------------------------------------- #
@@ -204,7 +212,8 @@ def assistant_turn(request_id: UUID, payload: AssistantMessage, session: Session
 def submit_request(request_id: UUID, payload: AssistantSubmit, session: SessionDep,
                    user: CreatePermissionUser) -> RecruitmentRequest:
     """Send the draft to HR once the assistant says it is complete (also resubmits after clarification)."""
-    return request_assistant.submit(session, user, request_id, payload.reason, payload.department)
+    return request_assistant.submit(session, user, request_id, payload.reason, payload.department,
+                                    payload.evaluation_conditions)
 
 
 @router.delete("/requests/{request_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -4,7 +4,7 @@ import { useDoxa } from '../../context/DoxaContext';
 import { DoxaButton, DoxaCard, KpiCard, ModalDialog, PageHeader, StatusBadge } from '../../components/ui';
 import type { BJob } from '../../api/types';
 
-const MAX_CV_BYTES = 10 * 1024 * 1024;
+const MAX_CV_BYTES = 5 * 1024 * 1024; // same limit as the backend (MAX_UPLOAD_BYTES)
 
 export const CandidateDashboardPage: React.FC = () => {
   const { currentUser, setActiveView, jobs, candidates, interviews, documents, candidateProfile, applyToJob, showToast } =
@@ -18,7 +18,7 @@ export const CandidateDashboardPage: React.FC = () => {
   const latestCv = documents
     .filter((d) => d.document_type === 'cv' && !d.is_archived)
     .sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at))[0];
-  const appliedTo = new Set(candidates.filter((c) => c.backendStatus !== 'withdrawn').map((c) => c.postingId));
+  const appliedTo = new Set(candidates.map((c) => c.postingId)); // one application per job, even withdrawn
   const upcoming = interviews.filter((i) => i.status === 'scheduled' || i.status === 'confirmed');
 
   const pickFile = (file: File | null) => {
@@ -27,7 +27,7 @@ export const CandidateDashboardPage: React.FC = () => {
       return;
     }
     if (file && file.size > MAX_CV_BYTES) {
-      showToast('File too large', 'The CV must be under 10 MB.', 'warning');
+      showToast('File too large', 'The CV must be under 5 MB.', 'warning');
       return;
     }
     setCvFile(file);

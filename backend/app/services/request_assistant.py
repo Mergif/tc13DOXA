@@ -25,6 +25,7 @@ from app.models.recruitment import RecruitmentRequest, RecruitmentRequestStatus 
 from app.models.user import Permission, User, UserRole
 from app.services.errors import Conflict, Forbidden, NotFound, Unprocessable
 from app.services.notifications import notify, users_with_role
+from app.services.postings import job_request_of
 
 logger = logging.getLogger("doxa.request_assistant")
 
@@ -78,7 +79,10 @@ def turn(session: Session, ai: AIClient, user: User, request_id: uuid.UUID, mess
     if request.status not in CHAT_STATUSES:
         raise Conflict(f"The request is {request.status.value}: the assistant is only available for a draft "
                        "or after HR asked for clarification")
-    draft = dict(request.job_request or {})
+    if request.job_request is None:  # classic form: the chat starts from what the manager already wrote
+        draft = job_request_of(request).model_dump(mode="json")
+    else:
+        draft = dict(request.job_request)
     chat = request.assistant or _empty_chat()
     history = list(chat.get("history", []))
     session.rollback()  # release the connection during the slow AI call
@@ -116,7 +120,7 @@ def _responsibilities_text(job: JobRequest) -> str:
 
 
 def submit(session: Session, user: User, request_id: uuid.UUID, reason: RequestReason,
-           department: str | None) -> RecruitmentRequest:
+           department: str | None, evaluation_conditions: str | None = None) -> RecruitmentRequest:
     """Strict check of the draft, fill the classic columns, send to HR."""
     _require_creator(user)
     request = _owned(session, user, request_id, lock=True)
@@ -148,6 +152,8 @@ def submit(session: Session, user: User, request_id: uuid.UUID, reason: RequestR
     request.department = department[:100]
     request.number_of_positions = sum(p.count for p in job.positions)
     request.job_request = job.model_dump(mode="json")
+    if evaluation_conditions is not None:
+        request.evaluation_conditions = evaluation_conditions.strip() or None
     request.status = RS.PENDING
     request.updated_at = utcnow()
     verb = "resubmitted" if resubmitted else "submitted"

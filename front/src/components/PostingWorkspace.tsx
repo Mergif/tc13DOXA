@@ -183,6 +183,12 @@ export const PostingWorkspace: React.FC<{ postingId: string; mode: 'recruiter' |
             <div className="space-y-2">
               <input className={input} value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
               <textarea className={input} rows={3} value={editing.summary} onChange={(e) => setEditing({ ...editing, summary: e.target.value })} />
+              <input
+                className={input}
+                placeholder="Locations, separated by commas (required before approval)"
+                defaultValue={(editing.locations ?? []).join(', ')}
+                onChange={(e) => setEditing({ ...editing, locations: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })}
+              />
               <textarea className={input} rows={12} value={editing.full_text} onChange={(e) => setEditing({ ...editing, full_text: e.target.value })} />
               <div className="flex gap-2">
                 <DoxaButton size="sm" disabled={!!busy} onClick={async () => (await run('edit', () => B.postings.edit(postingId, editing), 'New version saved')) && setEditing(null)}>

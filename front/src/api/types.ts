@@ -59,6 +59,7 @@ export interface BRequest {
   number_of_positions: number | null;
   job_request: JobRequestDraft | null;
   assistant: AssistantChat | null;
+  evaluation_conditions: string | null; // only for the author of the request
   requested_by: string;
   status: BRequestStatus;
   hr_comment: string | null;
@@ -207,6 +208,7 @@ export interface BApplication {
   candidate_name?: string | null;
   candidate_email?: string | null;
   recruiter_summary?: string | null;
+  information_request?: string | null; // candidate's own list only
   ai_screening?: AiScreening | null;
   manager_decision?: 'select' | 'reject' | null;
   manager_comment?: string | null;
@@ -228,6 +230,7 @@ export interface BInterview {
   status: 'scheduled' | 'confirmed' | 'reschedule_requested' | 'completed' | 'cancelled' | 'no_show';
   candidate_instructions: string | null;
   evaluator_ids: string[];
+  evaluation_conditions: string | null; // evaluators only
 }
 
 export interface BEvaluator {

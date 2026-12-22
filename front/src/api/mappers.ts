@@ -114,6 +114,7 @@ export function toRequest(r: BRequest, posting?: BPosting, managerName = ''): Re
     currentVersion: 1,
     versions: [],
     reasonCode: r.reason,
+    evaluationConditions: r.evaluation_conditions ?? undefined,
     hrComment: r.hr_comment,
     assistant: r.assistant,
     jobRequest: r.job_request,
@@ -186,6 +187,7 @@ export function toApplication(a: BApplication, requestId = ''): CandidateApplica
     backendStatus: a.status,
     aiScreening: a.ai_screening ?? null,
     recruiterSummary: a.recruiter_summary ?? null,
+    informationRequest: a.information_request ?? null,
   };
 }
 
@@ -210,7 +212,7 @@ export function toInterview(
     jobTitle: application?.jobTitle ?? '',
     evaluatorId: people[0]?.id ?? '',
     evaluatorName: people[0]?.name ?? '',
-    requiredEvaluatorsCount: people.length,
+    requiredEvaluatorsCount: Math.max(1, people.length),
     assignedEvaluators: people,
     interviewType: TYPE[iv.interview_type],
     date: localDate(start),
@@ -221,6 +223,7 @@ export function toInterview(
     preparationTips: iv.candidate_instructions ?? '',
     status: iv.status === 'no_show' ? 'cancelled' : iv.status,
     evaluatorIds: iv.evaluator_ids,
+    evaluationConditions: iv.evaluation_conditions ?? undefined,
   };
 }
 

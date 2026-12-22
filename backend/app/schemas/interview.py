@@ -53,16 +53,26 @@ class EvaluatorAssignment(BaseModel):
         return self
 
 
+class UnavailableCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    reason: str = Field(min_length=3, max_length=1000)
+    proposed_slot: str | None = Field(default=None, max_length=200)  # free text: when the evaluator is free
+
+
 class RescheduleCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     starts_at: datetime
     ends_at: datetime
     comment: str | None = Field(default=None, max_length=1000)
+    evaluator_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=10)  # None = same evaluators
 
     @model_validator(mode="after")
     def rules(self):
         _check_range(self.starts_at, self.ends_at)
+        if self.evaluator_ids is not None and len(set(self.evaluator_ids)) != len(self.evaluator_ids):
+            raise ValueError("evaluator_ids must not contain duplicates")
         return self
 
 
@@ -84,6 +94,7 @@ class InterviewRead(BaseModel):
     cancellation_reason: str | None
     scheduled_by: UUID
     evaluator_ids: list[UUID] = []
+    evaluation_conditions: str | None = None  # the manager's instructions, only filled for the evaluators
 
 
 class EvaluatorRead(BaseModel):

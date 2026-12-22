@@ -11,11 +11,11 @@ import {
 import { InterviewSession } from '../../types/doxa';
 
 export const OpEvalDashboardPage: React.FC = () => {
-  const { currentUser, setActiveView, candidates, interviews, declareUnavailability } = useDoxa();
+  const { currentUser, setActiveView, candidates, interviews, myEvaluations, declareUnavailability } = useDoxa();
   const [unavailTarget, setUnavailTarget] = useState<InterviewSession | null>(null);
-  const [freeDate, setFreeDate] = useState('2026-12-27');
+  const [freeDate, setFreeDate] = useState('');
   const [freeTime, setFreeTime] = useState('10:00');
-  const [reason, setReason] = useState('Schedule conflict');
+  const [reason, setReason] = useState('');
 
   const scopedCandidates = candidates.filter((c) => c.assignedEvaluatorIds.includes(currentUser.id));
   const myInterviews = interviews.filter((i) => i.evaluatorIds?.includes(currentUser.id) ?? i.evaluatorId === currentUser.id);
@@ -23,10 +23,7 @@ export const OpEvalDashboardPage: React.FC = () => {
   const handleSubmitUnavailable = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!unavailTarget) return;
-    const proposedSlot = `${freeDate} at ${freeTime}`;
-    const fullReason = `${reason} (${unavailTarget.candidateName} · ${unavailTarget.time})`;
-    declareUnavailability(unavailTarget.date, fullReason, proposedSlot);
-    setUnavailTarget(null);
+    if (await declareUnavailability(unavailTarget.id, reason.trim(), `${freeDate} at ${freeTime}`)) setUnavailTarget(null);
   };
 
   return (
@@ -42,11 +39,7 @@ export const OpEvalDashboardPage: React.FC = () => {
         <KpiCard label="My Interviews" value={myInterviews.length} />
         <KpiCard
           label="Submitted Rubrics"
-          value={candidates.reduce(
-            (acc, c) =>
-              acc + c.evaluations.filter((e) => e.evaluatorId === currentUser.id).length,
-            0
-          )}
+          value={myEvaluations.filter((e) => e.status === 'submitted').length}
         />
       </div>
 
@@ -66,18 +59,20 @@ export const OpEvalDashboardPage: React.FC = () => {
             <DoxaButton size="sm" onClick={() => setActiveView('op-eval-rubric')}>
               Evaluate
             </DoxaButton>
+            {['scheduled', 'confirmed', 'reschedule_requested'].includes(i.status) && (
             <DoxaButton
               size="sm"
               variant="danger"
               onClick={() => {
                 setUnavailTarget(i);
-                setFreeDate('2026-12-27');
+                setFreeDate('');
                 setFreeTime('10:00');
-                setReason('Schedule conflict');
+                setReason('');
               }}
             >
               <AlertTriangle className="w-3.5 h-3.5" /> I am not available
             </DoxaButton>
+            )}
           </div>
         )}
       />
@@ -122,6 +117,7 @@ export const OpEvalDashboardPage: React.FC = () => {
               required
               value={reason}
               onChange={(e) => setReason(e.target.value)}
+              minLength={3}
               placeholder="e.g. Emergency client visit"
               className="w-full h-[40px] px-3 rounded-[10px] border border-[#eeeeee] text-[13px]"
             />
