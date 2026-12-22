@@ -10,7 +10,7 @@ services:
     runtime: docker
     plan: free                      # sleeps after 15 min idle; a running background AI job is then lost
     region: ohio
-    branch: integration-back-ai     # change to the branch you deploy from
+    branch: main                    # change to the branch you deploy from
     dockerContext: ./backend
     dockerfilePath: ./backend/Dockerfile
     healthCheckPath: /health
@@ -54,7 +54,7 @@ services:
   - type: web
     name: doxa-front
     runtime: static
-    branch: integration-back-ai     # change to the branch you deploy from
+    branch: main                    # change to the branch you deploy from
     rootDir: front
     buildCommand: npm ci && npm run build
     staticPublishPath: ./dist
@@ -80,7 +80,7 @@ services:
   #   runtime: docker
   #   plan: standard
   #   region: ohio
-  #   branch: integration-back-ai
+  #   branch: main
   #   dockerContext: ./ai
   #   dockerfilePath: ./ai/Dockerfile
   #   healthCheckPath: /health
