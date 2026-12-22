@@ -90,8 +90,7 @@ interface DoxaContextValue {
 
   // Candidates & Screening & Decisions
   applyToJob: (data: { postingId: string; cvFile?: File | null; location?: string }) => Promise<boolean>;
-  /** `score` (0-100) is the recruiter's own; the backend requires it to shortlist or reject. */
-  screenCandidate: (candidateId: string, action: 'shortlist' | 'reject', score: number, reason?: string) => Promise<boolean>;
+  screenCandidate: (candidateId: string, action: 'shortlist' | 'reject', reason?: string) => Promise<boolean>;
   submitEvaluation: (
     candidateId: string,
     evaluation: Omit<CandidateEvaluation, 'id' | 'evaluatorId' | 'evaluatorName' | 'evaluatorRole'>
@@ -485,10 +484,10 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return done !== undefined;
   };
 
-  const screenCandidate: DoxaContextValue['screenCandidate'] = async (id, action, score, reason) => {
+  const screenCandidate: DoxaContextValue['screenCandidate'] = async (id, action, reason) => {
     const done = await act(
       async () => {
-        await B.applications.review(id, action, reason || undefined, score);
+        await B.applications.review(id, action, reason || undefined);
         if (action === 'shortlist') await B.applications.shortlist(id, reason || undefined);
         else await B.applications.reject(id, reason || 'Profile does not match the requirements');
         return true;
@@ -590,10 +589,12 @@ export const DoxaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const ids = assignedEvaluators?.map((e) => e.id).filter(Boolean) ?? [];
     // Same slot: only the evaluators change, so the candidate does not have to confirm again.
     if (current && current.date === newDate && current.time === newTime && current.status !== 'reschedule_requested') {
-      await act(() => B.interviews.replaceEvaluators(id, ids), 'Evaluators updated');
+      await act(() => B.interviews.replaceEvaluators(id, ids), 'Changes saved',
+        'All the evaluators have been notified of the date and time.');
       return;
     }
-    await act(() => B.interviews.reschedule(id, toIso(newDate, newTime), toIso(newDate, newTime, minutes), ids), 'Interview rescheduled');
+    await act(() => B.interviews.reschedule(id, toIso(newDate, newTime), toIso(newDate, newTime, minutes), ids), 'Interview rescheduled',
+      'The evaluators and the candidate have been notified of the new date and time.');
   };
 
   const declareUnavailability: DoxaContextValue['declareUnavailability'] = async (id, reason, proposedSlot) => {

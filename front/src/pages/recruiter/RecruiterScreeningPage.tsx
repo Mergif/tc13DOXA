@@ -114,7 +114,6 @@ export const RecruiterScreeningPage: React.FC = () => {
   const { candidates, postings, screenCandidate, act, showToast } = useDoxa();
   const [decision, setDecision] = useState<{ cand: CandidateApplication; action: 'shortlist' | 'reject' } | null>(null);
   const [reason, setReason] = useState('');
-  const [score, setScore] = useState('');
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState<CandidateApplication | null>(null);
   const [ask, setAsk] = useState('');
@@ -153,7 +152,6 @@ export const RecruiterScreeningPage: React.FC = () => {
 
   const openDecision = (cand: CandidateApplication, action: 'shortlist' | 'reject') => {
     const ai = cand.aiScreening?.screening;
-    setScore(ai ? String(Math.round(ai.score * 100)) : ''); // a starting point: the recruiter confirms it
     setReason(action === 'reject' && ai?.suggestion === 'not_a_fit' ? ai.reason ?? '' : '');
     setDecision({ cand, action });
   };
@@ -172,10 +170,10 @@ export const RecruiterScreeningPage: React.FC = () => {
 
   const submitDecision = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!decision || saving || score === '' || (rejecting && reason.trim().length < 3)) return;
+    if (!decision || saving || (rejecting && reason.trim().length < 3)) return;
     setSaving(true);
     try {
-      if (await screenCandidate(decision.cand.id, decision.action, Number(score), reason.trim() || undefined)) setDecision(null);
+      if (await screenCandidate(decision.cand.id, decision.action, reason.trim() || undefined)) setDecision(null);
     } finally {
       setSaving(false);
     }
@@ -324,25 +322,9 @@ export const RecruiterScreeningPage: React.FC = () => {
         open={!!decision}
         onClose={() => setDecision(null)}
         title={`${rejecting ? 'Reject' : 'Shortlist'} ${decision?.cand.candidateName ?? ''}`}
-        subtitle={rejecting ? 'A score and a reason are mandatory for audit & candidate transparency.' : 'Your score is saved with the screening review.'}
+        subtitle={rejecting ? 'A reason is mandatory for audit & candidate transparency.' : 'Your comment is saved with the screening review.'}
       >
         <form onSubmit={submitDecision} className="space-y-4">
-          <div>
-            <label className="block text-[13px] font-semibold mb-1">Your score (0-100) *</label>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              step={1}
-              required
-              value={score}
-              onChange={(e) => setScore(e.target.value)}
-              className="w-full h-[40px] px-3 rounded-[10px] border border-[#eeeeee] text-[13px]"
-            />
-            {decision?.cand.aiScreening?.screening && (
-              <p className="text-[12px] text-[#8a8a8a] mt-1">Pre-filled with the AI match: change it if you disagree.</p>
-            )}
-          </div>
           <div>
             <label className="block text-[13px] font-semibold mb-1">{rejecting ? 'Mandatory Rejection Reason *' : 'Comment (optional)'}</label>
             {rejecting && <select

@@ -61,7 +61,7 @@ def _require_recruiter_review(session, application) -> None:
     has_review = session.exec(select(ScreeningReview.id).join(User, User.id == ScreeningReview.reviewer_id).where(
         ScreeningReview.application_id == application.id, User.role == UserRole.RECRUITER)).first()
     if has_review is None:
-        raise Conflict("Add a screening review (score and reasons) before deciding")
+        raise Conflict("Add a screening review before deciding")
 
 
 @router.post("/{application_id}/shortlist", response_model=ApplicationStaffRead)

@@ -33,6 +33,11 @@ def local_zone() -> tzinfo:
         return timezone(timedelta(hours=1))
 
 
+def local_when(moment: datetime) -> str:
+    """Date and time as people read them in notifications (the database answers in UTC)."""
+    return f"{moment.astimezone(local_zone()):%d/%m/%Y %H:%M}"
+
+
 def local_day_bounds(moment: datetime) -> tuple[datetime, datetime]:
     tz = local_zone()
     day = moment.astimezone(tz).date()

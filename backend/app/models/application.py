@@ -119,10 +119,6 @@ class ScreeningReview(SQLModel, table=True):
     __table_args__ = (
         CheckConstraint("score IS NULL OR score BETWEEN 0 AND 100", name="ck_screening_reviews_score_range"),
         CheckConstraint(
-            "result = 'NEEDS_INFORMATION' OR score IS NOT NULL",
-            name="ck_screening_reviews_score_required",
-        ),
-        CheckConstraint(
             "result = 'SHORTLIST' OR (comments IS NOT NULL AND btrim(comments) <> '')",
             name="ck_screening_reviews_reason_required",
         ),

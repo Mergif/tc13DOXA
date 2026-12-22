@@ -230,7 +230,7 @@ def test_manager_decision_needs_author(session, make):
 @pytest.mark.parametrize("result, score, comments", [
     (ScreeningResult.REJECT, 30, None),
     (ScreeningResult.REJECT, 30, "   "),
-    (ScreeningResult.SHORTLIST, None, "good"),
+    (ScreeningResult.SHORTLIST, -1, "good"),
     (ScreeningResult.SHORTLIST, 101, "good"),
 ])
 def test_screening_checks(session, make, result, score, comments):

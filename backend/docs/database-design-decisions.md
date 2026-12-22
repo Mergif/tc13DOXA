@@ -211,8 +211,8 @@ any non-final status ──▶ WITHDRAWN (CAN)
 | 2 | SUBMITTED | UNDER_REVIEW | REC (SYS when a recruiter opens it) | |
 | 3 | SUBMITTED, UNDER_REVIEW | NEEDS_INFORMATION | REC | screening review with result `NEEDS_INFORMATION` + comment |
 | 4 | NEEDS_INFORMATION | UNDER_REVIEW | CAN (provides info) or REC | |
-| 5 | UNDER_REVIEW | SHORTLISTED | REC | screening review `SHORTLIST` with score + reasons ("document the reasons for their selection") |
-| 6 | UNDER_REVIEW | REJECTED | REC | screening review `REJECT` with score + reason |
+| 5 | UNDER_REVIEW | SHORTLISTED | REC | screening review `SHORTLIST` with reasons ("document the reasons for their selection") |
+| 6 | UNDER_REVIEW | REJECTED | REC | screening review `REJECT` with reason |
 | 7 | SHORTLISTED | INTERVIEW_SCHEDULED | **IEV** (SYS when the first interview is created) | rubric exists on the job profile |
 | 8 | INTERVIEW_SCHEDULED | SHORTLISTED | IEV, SYS | all its interviews cancelled |
 | 9 | INTERVIEW_SCHEDULED | INTERVIEW_COMPLETED | IEV, SYS | interviews `COMPLETED` and all evaluations `SUBMITTED` / `CANCELLED` |

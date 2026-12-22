@@ -5,6 +5,7 @@ PostgreSQL and job_postings, plus the rules around them."""
 
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlmodel import select
@@ -68,7 +69,7 @@ def shortlisted(client, as_, posting, staff):
     app_id = apply(client, headers, posting)["id"]
     rec = staff["recruiter"]
     assert client.post(f"{API}/applications/{app_id}/reviews", headers=rec,
-                       json={"result": "shortlist", "score": 80}).status_code == 201
+                       json={"result": "shortlist"}).status_code == 201
     assert client.post(f"{API}/applications/{app_id}/shortlist", json={}, headers=rec).status_code == 200
     return headers, user, app_id
 
@@ -105,7 +106,7 @@ def test_application_and_screening_flow(client, as_, posting, staff, uploads):
 
     # a decision needs a documented review first (spec step 6)
     assert client.post(f"{API}/applications/{app_id}/shortlist", json={}, headers=rec).status_code == 409
-    r = client.post(f"{API}/applications/{app_id}/reviews", json={"result": "reject", "score": 40}, headers=rec)
+    r = client.post(f"{API}/applications/{app_id}/reviews", json={"result": "reject"}, headers=rec)
     assert r.status_code == 422  # a rejection needs reasons
     assert client.post(f"{API}/applications/{app_id}/reviews", headers=rec,
                        json={"result": "shortlist", "score": 82, "comments": "Strong SQL"}).status_code == 201
@@ -333,6 +334,15 @@ def test_evaluator_declares_unavailable_and_is_replaced(client, as_, posting, st
     # replaced without moving the interview: the candidate's confirmation stays
     r = client.put(f"{url}/evaluators", json={"evaluator_ids": [str(e2.id)]}, headers=coordinator)
     assert r.status_code == 200 and r.json()["evaluator_ids"] == [str(e2.id)] and r.json()["status"] == "confirmed"
+    # saved again without any change: the evaluators already assigned are told the date and time (Algiers, not UTC)
+    before = len(client.get(f"{API}/notifications/me", headers=e2_h).json())
+    r = client.put(f"{url}/evaluators", json={"evaluator_ids": [str(e1.id), str(e2.id)]}, headers=coordinator)
+    assert r.status_code == 200, r.text
+    start = datetime.fromisoformat(r.json()["scheduled_start"]).astimezone(ZoneInfo("Africa/Algiers"))
+    for h in (e1_h, e2_h):
+        notes = client.get(f"{API}/notifications/me", headers=h).json()
+        assert any(f"{start:%d/%m/%Y %H:%M}" in n["message"] for n in notes)
+    assert len(client.get(f"{API}/notifications/me", headers=e2_h).json()) == before + 1
     # moved and handed back to the first evaluator in one call
     r = client.post(f"{url}/reschedule", headers=coordinator, json={
         "starts_at": at(48), "ends_at": at(49), "evaluator_ids": [str(e1.id)]})

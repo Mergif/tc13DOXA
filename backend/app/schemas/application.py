@@ -84,8 +84,6 @@ class ReviewCreate(BaseModel):
 
     @model_validator(mode="after")
     def rules(self):
-        if self.result != ScreeningResult.NEEDS_INFORMATION and self.score is None:
-            raise ValueError("score is required (0-100)")
         if self.result != ScreeningResult.SHORTLIST and not self.comments:
             raise ValueError("comments are required to explain this result")
         return self

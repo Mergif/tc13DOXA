@@ -117,8 +117,8 @@ export const applications = {
     api<BApplication>('/applications', 'POST', { json: { job_posting_id: postingId, cv_document_id: cvDocumentId ?? null } }),
   withdraw: (id: string) => api<BApplication>(`/applications/me/${id}/withdraw`, 'POST'),
   list: () => api<BApplication[]>('/applications?limit=100'),
-  review: (id: string, result: 'shortlist' | 'reject' | 'needs_information', comments?: string, score?: number) =>
-    api(`/applications/${id}/reviews`, 'POST', { json: { result, comments, score } }),
+  review: (id: string, result: 'shortlist' | 'reject' | 'needs_information', comments?: string) =>
+    api(`/applications/${id}/reviews`, 'POST', { json: { result, comments } }),
   shortlist: (id: string, comment?: string) => api(`/applications/${id}/shortlist`, 'POST', { json: { comment } }),
   requestInformation: (id: string, reason: string) => api(`/applications/${id}/request-information`, 'POST', { json: { reason } }),
   documents: async (id: string) => (await api<{ documents: BDocument[] }>(`/applications/${id}`)).documents,

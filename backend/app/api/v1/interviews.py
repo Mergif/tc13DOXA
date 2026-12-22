@@ -32,6 +32,7 @@ from app.services.ai_jobs import JobRunnerDep
 from app.services.applications import ACTIVE_INTERVIEW, change_status, get_visible, refresh_after_interviews, request_of
 from app.services.errors import Conflict, NotFound, Unprocessable
 from app.services.interview_slots import ensure_slot_is_free as _ensure_slot_is_free
+from app.services.interview_slots import local_when
 from app.services.notifications import notify, users_with_role
 
 router = APIRouter(tags=["interviews"])
@@ -142,7 +143,7 @@ def schedule_interview(session: Session, user: User, data: InterviewCreate, ai: 
     if application.status != S.INTERVIEW_SCHEDULED:
         change_status(session, application, S.INTERVIEW_SCHEDULED, user,
                       "Additional evaluation" if round_number > 1 else "Interview scheduled")
-    when = f"{data.starts_at:%d/%m/%Y %H:%M %Z}".strip()
+    when = local_when(data.starts_at)
     notify(session, [_candidate_user(session, application)], NT.INTERVIEW_SCHEDULED, "Interview invitation",
            f"{data.interview_type.value.replace('_', ' ').capitalize()} on {when} ({data.interview_mode.value}). "
            "Please confirm the time slot or ask for another one.", interview_id=interview.id)
@@ -188,7 +189,7 @@ def _add_evaluators(session: Session, interview: Interview, evaluators: list[Use
         else:
             session.add(Evaluation(interview_id=interview.id, evaluator_id=evaluator.id, assigned_by=user.id))
     notify(session, new, NT.EVALUATION_ASSIGNED, "Evaluation assigned",
-           f"You are assigned to an interview on {interview.scheduled_start:%d/%m/%Y %H:%M}.", interview_id=interview.id)
+           f"You are assigned to an interview on {local_when(interview.scheduled_start)}.", interview_id=interview.id)
 
 
 def _replace_evaluators(session: Session, interview: Interview, evaluators: list[User], user: User) -> None:
@@ -229,12 +230,18 @@ def assign_evaluators(interview_id: UUID, data: EvaluatorAssignment, session: Se
 @router.put("/interviews/{interview_id}/evaluators", response_model=InterviewRead)
 def replace_evaluators(interview_id: UUID, data: EvaluatorAssignment, session: SessionDep, user: Scheduler,
                        ai: AI):
-    """Set the exact list of evaluators without moving the interview (the candidate's confirmation stays)."""
+    """Set the exact list of evaluators without moving the interview (the candidate's confirmation stays).
+    Every evaluator is told the date and time, also those who were already assigned."""
     interview = _planned(session, interview_id)
     evaluators = _evaluators(session, data.evaluator_ids)
-    _ensure_slot_is_free(session, session.get(Application, interview.application_id), data.evaluator_ids,
-                         interview.scheduled_start, interview.scheduled_end, exclude=interview.id, ai=ai)
+    assigned = _evaluator_ids(session, interview.id)
+    new = [e.id for e in evaluators if e.id not in assigned]
+    if new:  # those already assigned keep their slot: nothing to check again
+        _ensure_slot_is_free(session, session.get(Application, interview.application_id), new,
+                             interview.scheduled_start, interview.scheduled_end, exclude=interview.id, ai=ai)
     _replace_evaluators(session, interview, evaluators, user)
+    notify(session, [e for e in evaluators if e.id in assigned], NT.INTERVIEW_UPDATED, "Interview date and time",
+           f"Your interview is planned on {local_when(interview.scheduled_start)}.", interview_id=interview.id)
     session.commit()
     return _read(session, interview, user)
 
@@ -255,7 +262,7 @@ def declare_unavailable(interview_id: UUID, data: UnavailableCreate, session: Se
     free = f" Free: {data.proposed_slot}." if data.proposed_slot else ""
     notify(session, [session.get(User, interview.scheduled_by), *users_with_role(session, UserRole.INTERNAL_EVALUATOR)],
            NT.INTERVIEW_UPDATED, "Evaluator unavailable",
-           f"{user.full_name} cannot attend the interview of {interview.scheduled_start:%d/%m/%Y %H:%M}: "
+           f"{user.full_name} cannot attend the interview of {local_when(interview.scheduled_start)}: "
            f"{data.reason}.{free} {left or 'No'} evaluator(s) left: choose a replacement or another slot.",
            interview_id=interview.id)
     session.commit()
@@ -271,7 +278,7 @@ def confirm_interview(interview_id: UUID, session: SessionDep, user: Respondent)
         raise Conflict(f"Only a proposed time slot can be confirmed ({interview.status.value})")
     interview.status, interview.updated_at = IS.CONFIRMED, utcnow()
     notify(session, [session.get(User, interview.scheduled_by)], NT.INTERVIEW_UPDATED, "Interview confirmed",
-           f"{user.full_name} confirmed the interview of {interview.scheduled_start:%d/%m/%Y %H:%M}.",
+           f"{user.full_name} confirmed the interview of {local_when(interview.scheduled_start)}.",
            interview_id=interview.id)
     session.commit()
     return _read(session, interview, user)
@@ -322,7 +329,7 @@ def move_interview(session: Session, interview_id: UUID, data: RescheduleCreate,
         _replace_evaluators(session, interview, evaluators, user)
         session.flush()
     notify(session, _participants(session, interview), NT.INTERVIEW_UPDATED, "Interview rescheduled",
-           f"The interview is now planned on {data.starts_at:%d/%m/%Y %H:%M}. {data.comment or ''}".strip(),
+           f"The interview is now planned on {local_when(data.starts_at)}. {data.comment or ''}".strip(),
            interview_id=interview.id)
     return interview
 
@@ -343,7 +350,7 @@ def cancel_interview(interview_id: UUID, data: ReasonCreate, session: SessionDep
                                .with_for_update()).one()
     refresh_after_interviews(session, application, user)
     notify(session, participants, NT.INTERVIEW_UPDATED, "Interview cancelled",
-           f"The interview of {interview.scheduled_start:%d/%m/%Y %H:%M} is cancelled: {data.reason}",
+           f"The interview of {local_when(interview.scheduled_start)} is cancelled: {data.reason}",
            interview_id=interview.id)
     session.commit()
     if application.status == S.SHORTLISTED:  # no interview left: AI proposals for a new one

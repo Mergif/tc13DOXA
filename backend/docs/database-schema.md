@@ -390,7 +390,7 @@ Supporting documents (cover letter, diplomas…) are rows of `candidate_document
 
 ## 11. `screening_reviews`
 
-**Purpose:** the recruiter's screening of an application: score, comments, result. **Append-only**: a re-screening (e.g. after the candidate supplied missing information) adds a new row; the latest row is the current one.
+**Purpose:** the recruiter's screening of an application: comments, result (the score is optional and no longer asked). **Append-only**: a re-screening (e.g. after the candidate supplied missing information) adds a new row; the latest row is the current one.
 
 | Column | Type | Null | Default | Notes |
 |---|---|---|---|---|
@@ -404,7 +404,6 @@ Supporting documents (cover letter, diplomas…) are rows of `candidate_document
 
 **CHECKs**
 - `ck_screening_reviews_score_range`: `score IS NULL OR score BETWEEN 0 AND 100`
-- `ck_screening_reviews_score_required`: `result = 'NEEDS_INFORMATION' OR score IS NOT NULL`
 - `ck_screening_reviews_reason_required`: `result = 'SHORTLIST' OR (comments IS NOT NULL AND btrim(comments) <> '')` – rejecting or asking for information requires a reason
 
 **Indexes:** `ix_screening_reviews_application_created` (`application_id`, `created_at DESC`); `ix_screening_reviews_reviewer_id`.
