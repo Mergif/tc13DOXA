@@ -17,6 +17,10 @@ export const AuthLayout: React.FC<{ children: React.ReactNode }> = ({ children }
     </div>
 
     <div className="flex-1 flex flex-col justify-center px-6 sm:px-16 lg:px-24 py-12 max-w-[892px]">
+      {/* The left panel is hidden on small screens */}
+      <div className="lg:hidden flex mb-8">
+        <DoxaBrandLockup variant="auth" />
+      </div>
       {children}
     </div>
   </div>
