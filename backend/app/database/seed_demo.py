@@ -26,6 +26,7 @@ from datetime import datetime, timedelta, timezone
 from sqlmodel import Session, func, select
 
 from app.core.security import hash_password
+from app.integrations import object_storage
 from app.integrations.ai_client import AIClient, AIServiceError
 from app.integrations.ai_schemas import JobRequest, Terms
 from app.models import (
@@ -280,17 +281,82 @@ def _requests(session: Session, users: dict[str, User], report: dict) -> dict[st
 # --------------------------------------------------------------------------- #
 # Candidates and documents
 # --------------------------------------------------------------------------- #
+def text_pdf(text: str) -> bytes:
+    """A real (minimal) PDF of the given text: one Helvetica text block per page, Latin-1 accents
+    kept (WinAnsiEncoding). Enough for the AI service to read the demo CVs like uploaded ones."""
+    def escape(line: str) -> str:
+        line = line.encode("cp1252", "replace").decode("cp1252")
+        return line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    lines: list[str] = []
+    for paragraph in text.replace("\r", "").split("\n"):
+        words, current = paragraph.split(), ""
+        for word in words:
+            if current and len(current) + 1 + len(word) > 90:
+                lines.append(current)
+                current = word
+            else:
+                current = f"{current} {word}".strip()
+        lines.append(current)
+    pages = [lines[i:i + 50] for i in range(0, max(len(lines), 1), 50)]
+
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", "",
+               "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
+    kids = []
+    for page in pages:
+        stream = "BT /F1 10 Tf 14 TL 50 800 Td " + " ".join(f"({escape(line)}) Tj T*" for line in page) + " ET"
+        objects.append(f"<< /Length {len(stream.encode('cp1252'))} >>\nstream\n{stream}\nendstream")
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+                       f"/Resources << /Font << /F1 3 0 R >> >> /Contents {len(objects)} 0 R >>")
+        kids.append(f"{len(objects)} 0 R")
+    objects[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>"
+
+    out, offsets = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode("cp1252")
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return out
+
+
+def _cv_layout(session: Session, candidate: CandidateProfile, text: str) -> str:
+    """What a real CV looks like at the top: name, then target role and city, then the content."""
+    user = session.get(User, candidate.user_id)
+    name = f"{user.first_name} {user.last_name}" if user else ""
+    role = f"{candidate.headline} | " if candidate.headline else ""
+    return f"{name}\n{role}{candidate.location}, Algérie\n\nPROFIL\n{text}"
+
+
 def _document(candidate: CandidateProfile, doc_type: DocumentType, filename: str, text: str,
-              application_id: uuid.UUID | None = None) -> CandidateDocument:
-    body = text.encode()
+              application_id: uuid.UUID | None = None, session: Session | None = None) -> CandidateDocument:
+    """A demo document with a real PDF file in the configured storage (local folder or Neon bucket)."""
+    body = text_pdf(_cv_layout(session, candidate, text) if session and doc_type == DocumentType.CV else text)
+    key = f"seed/candidates/{candidate.id}/{uuid.uuid4()}-{filename}"
+    object_storage.put(key, body, "application/pdf")
     return CandidateDocument(
         candidate_id=candidate.id, document_type=doc_type, application_id=application_id,
-        original_filename=filename,
-        # Metadata only: there is no file storage service yet, so no bytes are stored.
-        storage_key=f"seed/candidates/{candidate.id}/{uuid.uuid4()}-{filename}",
+        original_filename=filename, storage_key=key,
         mime_type="application/pdf", size_bytes=len(body),
         checksum_sha256=hashlib.sha256(body).hexdigest(), extracted_text=text,
     )
+
+
+def _store_missing_files(session: Session, report: dict) -> None:
+    """Demo documents saved by older versions of this script had no file: write it now."""
+    for document in session.exec(select(CandidateDocument).where(CandidateDocument.storage_key.startswith("seed/"))):
+        if object_storage.open_stream(document.storage_key) is not None or not document.extracted_text:
+            continue
+        text = document.extracted_text
+        if document.document_type == DocumentType.CV:
+            text = _cv_layout(session, session.get(CandidateProfile, document.candidate_id), text)
+        body = text_pdf(text)
+        object_storage.put(document.storage_key, body, "application/pdf")
+        document.size_bytes, document.checksum_sha256 = len(body), hashlib.sha256(body).hexdigest()
+        session.add(document)
+        report["stored_files"] += 1
 
 
 def _candidates(session: Session, password_hash: str, report: dict) -> dict[str, tuple[User, CandidateProfile]]:
@@ -311,7 +377,7 @@ def _candidates(session: Session, password_hash: str, report: dict) -> dict[str,
         has_cv = session.exec(select(CandidateDocument.id).where(
             CandidateDocument.candidate_id == profile.id, CandidateDocument.document_type == DocumentType.CV)).first()
         if has_cv is None:
-            session.add(_document(profile, DocumentType.CV, f"CV_{first}_{last}.pdf", cv_text))
+            session.add(_document(profile, DocumentType.CV, f"CV_{first}_{last}.pdf", cv_text, session=session))
             session.flush()
             report["candidate_documents"] += 1
         out[key] = (user, profile)
@@ -550,13 +616,15 @@ def _applications(session: Session, users: dict[str, User], cands: dict, posting
 def seed_demo(session: Session, ai: AIClient | None = None, password: str = DEFAULT_PASSWORD) -> dict:
     report: dict = {k: 0 for k in (
         "users", "recruitment_requests", "candidate_profiles", "candidate_documents", "notifications",
-        "applications", "application_status_history", "screening_reviews", "interviews", "evaluations")}
+        "applications", "application_status_history", "screening_reviews", "interviews", "evaluations",
+        "stored_files")}
     report["steps"], report["stopped"] = [], None
     password_hash = hash_password(password)
 
     users = {key: _user(session, *values, password_hash, report) for key, values in STAFF.items()}
     requests = _requests(session, users, report)
     cands = _candidates(session, password_hash, report)
+    _store_missing_files(session, report)
     session.commit()
     user_ids = {k: u.id for k, u in users.items()}
 

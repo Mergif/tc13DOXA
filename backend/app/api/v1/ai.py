@@ -166,4 +166,8 @@ def search_cvs(payload: SearchQuery, session: SessionDep, user: CurrentUser, ai:
             posting_id=application.job_posting_id, match=hit.match, why=hit.why,
             evidence=[e.model_dump() for e in hit.evidence], score=hit.score,
         ))
-    return SearchResult(answer=result.answer, hits=hits, searched_cvs=len(by_cv), warnings=result.warnings)
+    # The AI only knows CVs by id: show the recruiter names instead.
+    answer = result.answer
+    for cv_id, (_, _, owner) in by_cv.items():
+        answer = answer.replace(cv_id, owner.full_name)
+    return SearchResult(answer=answer, hits=hits, searched_cvs=len(by_cv), warnings=result.warnings)

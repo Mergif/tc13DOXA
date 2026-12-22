@@ -291,7 +291,7 @@ def test_search_only_sends_cvs_the_user_may_see(client, as_, ai, session, make, 
     recruiter_h, _ = as_(UserRole.RECRUITER)
     client.post(f"{API}/postings/{posting.id}/ai-screening", json={}, headers=recruiter_h)  # indexes both CVs
     cv = [str(r.cv_document_id) for r in rows]
-    ai.search_body = {"answer": "Une personne", "tokens": 50, "warnings": [], "hits": [
+    ai.search_body = {"answer": f"Une personne ({cv[0]}) correspond.", "tokens": 50, "warnings": [], "hits": [
         {"cv_id": cv[0], "match": "yes", "why": "Power BI", "score": 0.8,
          "evidence": [{"item_id": "e1", "text": "BI", "quote": "Power BI"}]},
         {"cv_id": "not-allowed", "match": "yes", "why": "x", "score": 0.9, "evidence": []},
@@ -301,6 +301,8 @@ def test_search_only_sends_cvs_the_user_may_see(client, as_, ai, session, make, 
     body = r.json()
     assert sorted(ai.calls[-1][1]["cv_ids"]) == sorted(cv) and body["searched_cvs"] == 2
     assert [h["application_id"] for h in body["hits"]] == [str(rows[0].id)]  # unknown CV dropped
+    name = body["hits"][0]["candidate_name"]
+    assert body["answer"] == f"Une personne ({name}) correspond."  # the name, not the internal id
 
     other_h, _ = as_(UserRole.MANAGER)  # owns no request: nothing to search, no AI call
     calls = len(ai.calls)
