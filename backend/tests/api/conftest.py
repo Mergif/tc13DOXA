@@ -2,6 +2,7 @@
 
 import copy
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,8 +13,8 @@ from app.core.security import create_access_token
 from app.database.session import get_session
 from app.integrations.ai_client import AIServiceError, get_ai_client
 from app.integrations.ai_schemas import (
-    CatalogChannel, ChannelsResponse, CompletenessResponse, CVProfileResponse, DraftResponse, ScreenResponse,
-    SearchResponse, TurnResponse,
+    AssessorProfile, CatalogChannel, ChannelsResponse, CompletenessResponse, CVProfileResponse, DraftResponse,
+    ScreenResponse, SearchResponse, SuggestResponse, TurnResponse, UnavailabilityResult,
 )
 from app.main import app
 from app.services.ai_jobs import JobRunner, get_job_runner
@@ -41,6 +42,10 @@ class FakeAI:
         self.search_body = {"answer": "", "hits": [], "tokens": 0, "warnings": []}
         self.error: AIServiceError | None = None
         self.during_call = None  # hook run while the "AI" is working
+        self.suggestion = None   # dict, or callable(SuggestRequest) -> dict; None = one option per assessor, days 2-4
+        self.unavailable: list[dict] = []  # conflicts returned by the unavailability check
+        self.unavailable_error: AIServiceError | None = None
+        self.profiles: dict[str, dict] = {}
 
     def _answer(self, name, kwargs, model, body):
         self.calls.append((name, kwargs))
@@ -90,6 +95,42 @@ class FakeAI:
 
     def channel_catalog(self):
         return self._answer("catalog", {}, TypeAdapter(list[CatalogChannel]), self.catalog)
+
+    # ---- assessor suggestions (step 7)
+    def suggest_assessors(self, body):
+        if callable(self.suggestion):
+            answer = self.suggestion(body)
+        elif self.suggestion is not None:
+            answer = self.suggestion
+        else:
+            base = (datetime.now(timezone.utc) + timedelta(days=2)).replace(hour=8, minute=0, second=0, microsecond=0)
+            ids = body.fixed_panel or [a.id for a in body.assessors]
+            panels = [ids] if body.fixed_panel else [[i] for i in ids]
+            answer = {"options": [
+                {"rank": n + 1, "evaluator_ids": panels[n % len(panels)], "evaluator_names": [],
+                 "starts_at": (base + timedelta(days=n)).isoformat(),
+                 "ends_at": (base + timedelta(days=n, minutes=45)).isoformat(),
+                 "score": 0.9 - n / 10, "coverage": 1.0, "criteria": [], "reason": "Couvre SQL (60 %)"}
+                for n in range(min(body.k, 3))], "ranking": [], "uncovered": [], "warnings": []}
+        return self._answer("suggest", dict(body=body), SuggestResponse, answer)
+
+    def unavailability_conflicts(self, assessor_ids, starts_at, ends_at):
+        self.calls.append(("unavailability", dict(assessor_ids=assessor_ids, starts_at=starts_at, ends_at=ends_at)))
+        if self.unavailable_error:
+            raise self.unavailable_error
+        return UnavailabilityResult.model_validate({"conflicts": [
+            c for c in self.unavailable if c["assessor_id"] in assessor_ids
+            and datetime.fromisoformat(c["start"]) < ends_at and starts_at < datetime.fromisoformat(c["end"])]})
+
+    def get_assessor_profile(self, assessor_id):
+        self.calls.append(("get_profile", dict(assessor_id=assessor_id)))
+        profile = self.profiles.get(assessor_id)
+        return AssessorProfile.model_validate(profile) if profile else None
+
+    def put_assessor_profile(self, assessor_id, profile, updated_by):
+        body = {"assessor_id": assessor_id, **profile.model_dump(mode="json"), "updated_by": updated_by}
+        self.profiles[assessor_id] = body
+        return self._answer("put_profile", dict(assessor_id=assessor_id, profile=profile), AssessorProfile, body)
 
 
 @pytest.fixture()

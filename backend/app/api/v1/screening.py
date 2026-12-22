@@ -4,7 +4,7 @@ Adapted from Khadidja's version."""
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, status
 from sqlmodel import select
 
 from app.core.dependencies import CurrentUser, SessionDep, require_permission
@@ -13,6 +13,8 @@ from app.models.enums import ApplicationStatus as S
 from app.models.enums import NotificationType as NT
 from app.models.user import Permission, User, UserRole
 from app.schemas.application import ApplicationStaffRead, CommentCreate, ReasonCreate, ReviewCreate, ReviewRead
+from app.services import assessor_proposals
+from app.services.ai_jobs import JobRunnerDep
 from app.services.applications import change_status, get_visible, require_manager_of
 from app.services.errors import Conflict, Forbidden
 from app.services.notifications import notify, users_with_role
@@ -63,7 +65,8 @@ def _require_recruiter_review(session, application) -> None:
 
 
 @router.post("/{application_id}/shortlist", response_model=ApplicationStaffRead)
-def shortlist(application_id: UUID, data: CommentCreate, session: SessionDep, user: Screener):
+def shortlist(application_id: UUID, data: CommentCreate, session: SessionDep, user: Screener,
+              background: BackgroundTasks, runner: JobRunnerDep):
     application = get_visible(session, user, application_id, for_update=True)
     _require_recruiter_review(session, application)
     change_status(session, application, S.SHORTLISTED, user, data.comment)
@@ -72,6 +75,8 @@ def shortlist(application_id: UUID, data: CommentCreate, session: SessionDep, us
            application_id=application.id)
     session.commit()
     session.refresh(application)
+    # AI "evaluators + time slot" proposals, ready when the internal evaluator opens the application
+    background.add_task(assessor_proposals.propose_in_background, runner, application.id, user.id, "shortlisted")
     return application
 
 

@@ -19,6 +19,7 @@ Nothing is ever invented locally: on error the caller saves nothing.
 """
 
 import logging
+from datetime import datetime
 from typing import Any, TypeVar
 
 import httpx
@@ -26,6 +27,11 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from app.core.config import settings
 from app.integrations.ai_schemas import (
+    AssessorProfile,
+    AssessorProfileIn,
+    SuggestRequest,
+    SuggestResponse,
+    UnavailabilityResult,
     CatalogChannel,
     ChannelsRequest,
     ChannelsResponse,
@@ -48,6 +54,16 @@ from app.integrations.ai_schemas import (
 logger = logging.getLogger("doxa.ai")
 
 T = TypeVar("T")
+
+
+class _UnavailabilityCheck(BaseModel):
+    assessor_ids: list[str]
+    starts_at: datetime
+    ends_at: datetime
+
+
+class _ProfileWrite(AssessorProfileIn):
+    updated_by: str = ""
 
 
 class AIServiceError(Exception):
@@ -135,6 +151,30 @@ class AIClient:
         """POST /v1/search: natural-language question over the given CVs only."""
         return self._call("POST", "/v1/search", SearchResponse, SearchRequest(question=question, cv_ids=cv_ids,
                                                                               language=language))
+
+    def suggest_assessors(self, body: SuggestRequest) -> SuggestResponse:
+        """POST /v1/assessors/suggest: ranked "panel + time slot" options (pure code + local embeddings, no LLM)."""
+        return self._call("POST", "/v1/assessors/suggest", SuggestResponse, body)
+
+    def unavailability_conflicts(self, assessor_ids: list[str], starts_at: datetime, ends_at: datetime
+                                 ) -> UnavailabilityResult:
+        """POST /v1/assessors/unavailability-check: declared unavailability overlapping a slot."""
+        body = _UnavailabilityCheck(assessor_ids=assessor_ids, starts_at=starts_at, ends_at=ends_at)
+        return self._call("POST", "/v1/assessors/unavailability-check", UnavailabilityResult, body)
+
+    def get_assessor_profile(self, assessor_id: str) -> AssessorProfile | None:
+        """GET /v1/assessors/{id}/profile; None when the assessor has no profile yet."""
+        try:
+            return self._call("GET", f"/v1/assessors/{assessor_id}/profile", AssessorProfile)
+        except AIServiceError as exc:
+            if exc.upstream_status == 404:
+                return None
+            raise
+
+    def put_assessor_profile(self, assessor_id: str, profile: AssessorProfileIn, updated_by: str) -> AssessorProfile:
+        """PUT /v1/assessors/{id}/profile: create or replace (skills are embedded by the AI service)."""
+        body = _ProfileWrite(**profile.model_dump(), updated_by=updated_by)
+        return self._call("PUT", f"/v1/assessors/{assessor_id}/profile", AssessorProfile, body)
 
     # ------------------------------------------------------------------ plumbing
     def _call(self, method: str, path: str, response_type: Any, body: BaseModel | None = None,

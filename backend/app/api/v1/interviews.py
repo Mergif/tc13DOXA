@@ -4,15 +4,15 @@ Evaluators are users with the OPERATIONAL_EVALUATOR role; assigning one to an in
 creates their PENDING row in ``evaluations`` (no separate evaluators table). Busy slots
 are read from existing interviews (no availability table within the 13-table limit)."""
 
-from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, status
 from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.dependencies import CurrentUser, SessionDep, require_permission
+from app.integrations.ai_client import AIClient, get_ai_client
 from app.models import Application, CandidateProfile, Evaluation, Interview, JobPosting
 from app.models.base import utcnow
 from app.models.enums import ApplicationStatus as S
@@ -20,14 +20,18 @@ from app.models.enums import EvaluationStatus, InterviewStatus as IS, Notificati
 from app.models.user import Permission, User, UserRole
 from app.schemas.application import ReasonCreate
 from app.schemas.interview import EvaluatorAssignment, EvaluatorRead, InterviewCreate, InterviewRead, RescheduleCreate
+from app.services import assessor_proposals
+from app.services.ai_jobs import JobRunnerDep
 from app.services.applications import ACTIVE_INTERVIEW, change_status, get_visible, refresh_after_interviews
 from app.services.errors import Conflict, NotFound, Unprocessable
+from app.services.interview_slots import ensure_slot_is_free as _ensure_slot_is_free
 from app.services.notifications import notify
 
 router = APIRouter(tags=["interviews"])
 
 Scheduler = Annotated[User, Depends(require_permission(Permission.INTERVIEW_SCHEDULE))]
 Respondent = Annotated[User, Depends(require_permission(Permission.INTERVIEW_RESPOND))]
+AI = Annotated[AIClient, Depends(get_ai_client)]  # declared unavailability lives in the AI service
 
 
 def _evaluator_ids(session: Session, interview_id: UUID) -> list[UUID]:
@@ -51,24 +55,6 @@ def _evaluators(session: Session, ids: list[UUID]) -> list[User]:
     if any(u.role != UserRole.OPERATIONAL_EVALUATOR or not u.is_active for u in users):
         raise Unprocessable("Evaluators must be active users with the operational evaluator role")
     return list(users)
-
-
-def _ensure_slot_is_free(session: Session, application: Application, evaluator_ids: list[UUID],
-                         start: datetime, end: datetime, exclude: UUID | None = None) -> None:
-    """Khadidja's conflict checks, on the interviews table."""
-    overlapping = select(Interview).where(Interview.status.in_(ACTIVE_INTERVIEW),
-                                          Interview.scheduled_start < end, start < Interview.scheduled_end)
-    if exclude is not None:
-        overlapping = overlapping.where(Interview.id != exclude)
-    if evaluator_ids:
-        busy = session.exec(overlapping.join(Evaluation, Evaluation.interview_id == Interview.id).where(
-            Evaluation.evaluator_id.in_(evaluator_ids), Evaluation.status != EvaluationStatus.CANCELLED)).first()
-        if busy is not None:
-            raise Conflict("An evaluator has another interview at that time")
-    clash = session.exec(overlapping.join(Application, Application.id == Interview.application_id)
-                         .where(Application.candidate_id == application.candidate_id)).first()
-    if clash is not None:
-        raise Conflict("The candidate has another interview at that time")
 
 
 def _get(session: Session, interview_id: UUID, *, for_update: bool = False) -> Interview:
@@ -107,16 +93,25 @@ def list_evaluators(session: SessionDep, user: Scheduler):
 
 
 @router.post("/interviews", response_model=InterviewRead, status_code=status.HTTP_201_CREATED)
-def create_interview(data: InterviewCreate, session: SessionDep, user: Scheduler):
+def create_interview(data: InterviewCreate, session: SessionDep, user: Scheduler, ai: AI):
     """Schedule an interview with its evaluators. Also used for an additional evaluation
     requested at the final decision (step 9)."""
+    interview = schedule_interview(session, user, data, ai)
+    session.commit()
+    session.refresh(interview)
+    return _read(session, interview)
+
+
+def schedule_interview(session: Session, user: User, data: InterviewCreate, ai: AIClient | None) -> Interview:
+    """Create the interview (checks, evaluations, status, notifications); the caller commits.
+    Shared by POST /interviews and the confirmation of an AI proposal."""
     application = get_visible(session, user, data.application_id, for_update=True)
     if application.status not in (S.SHORTLISTED, S.INTERVIEW_SCHEDULED, S.INTERVIEW_COMPLETED, S.PENDING_DECISION):
         raise Conflict(f"Application is not ready for an interview ({application.status.value})")
     if data.starts_at <= utcnow():
         raise Unprocessable("The interview must be in the future")
     evaluators = _evaluators(session, data.evaluator_ids)
-    _ensure_slot_is_free(session, application, data.evaluator_ids, data.starts_at, data.ends_at)
+    _ensure_slot_is_free(session, application, data.evaluator_ids, data.starts_at, data.ends_at, ai=ai)
     posting = session.get(JobPosting, application.job_posting_id)
     skills = data.skills_to_assess or [c["criterion"] for c in (posting.evaluation_rubric or [])]
     round_number = (session.exec(select(func.max(Interview.round_number))
@@ -142,9 +137,7 @@ def create_interview(data: InterviewCreate, session: SessionDep, user: Scheduler
            "Please confirm the time slot or ask for another one.", interview_id=interview.id)
     notify(session, evaluators, NT.EVALUATION_ASSIGNED, "Evaluation assigned",
            f"You are assigned to an interview on {when}.", interview_id=interview.id)
-    session.commit()
-    session.refresh(interview)
-    return _read(session, interview)
+    return interview
 
 
 @router.get("/interviews", response_model=list[InterviewRead])
@@ -175,7 +168,7 @@ def read_interview(interview_id: UUID, session: SessionDep, user: CurrentUser):
 
 
 @router.post("/interviews/{interview_id}/evaluators", response_model=InterviewRead)
-def assign_evaluators(interview_id: UUID, data: EvaluatorAssignment, session: SessionDep, user: Scheduler):
+def assign_evaluators(interview_id: UUID, data: EvaluatorAssignment, session: SessionDep, user: Scheduler, ai: AI):
     interview = _get(session, interview_id, for_update=True)
     if interview.status not in ACTIVE_INTERVIEW:
         raise Conflict("Evaluators can only be added to a planned interview")
@@ -183,7 +176,7 @@ def assign_evaluators(interview_id: UUID, data: EvaluatorAssignment, session: Se
     rows = {e.evaluator_id: e for e in session.exec(select(Evaluation).where(Evaluation.interview_id == interview.id))}
     new = [e for e in evaluators if e.id not in rows or rows[e.id].status == EvaluationStatus.CANCELLED]
     _ensure_slot_is_free(session, session.get(Application, interview.application_id), [e.id for e in new],
-                         interview.scheduled_start, interview.scheduled_end, exclude=interview.id)
+                         interview.scheduled_start, interview.scheduled_end, exclude=interview.id, ai=ai)
     for evaluator in new:
         if evaluator.id in rows:
             rows[evaluator.id].status, rows[evaluator.id].assigned_by = EvaluationStatus.PENDING, user.id
@@ -212,7 +205,8 @@ def confirm_interview(interview_id: UUID, session: SessionDep, user: Respondent)
 
 
 @router.post("/interviews/{interview_id}/request-reschedule", response_model=InterviewRead)
-def request_reschedule(interview_id: UUID, data: ReasonCreate, session: SessionDep, user: Respondent):
+def request_reschedule(interview_id: UUID, data: ReasonCreate, session: SessionDep, user: Respondent,
+                       background: BackgroundTasks, runner: JobRunnerDep):
     """The candidate asks for another date (spec step 7)."""
     interview = _visible(session, user, interview_id, for_update=True)
     if user.role != UserRole.CANDIDATE:
@@ -223,29 +217,41 @@ def request_reschedule(interview_id: UUID, data: ReasonCreate, session: SessionD
     notify(session, [session.get(User, interview.scheduled_by)], NT.INTERVIEW_UPDATED, "New date requested",
            f"{user.full_name} asks for another date: {data.reason}", interview_id=interview.id)
     session.commit()
+    # AI: new slots for the same evaluators, ready to confirm
+    background.add_task(assessor_proposals.propose_in_background, runner, interview.application_id, None,
+                        "asked for another date", interview.id)
     return _read(session, interview)
 
 
 @router.post("/interviews/{interview_id}/reschedule", response_model=InterviewRead)
-def reschedule_interview(interview_id: UUID, data: RescheduleCreate, session: SessionDep, user: Scheduler):
+def reschedule_interview(interview_id: UUID, data: RescheduleCreate, session: SessionDep, user: Scheduler, ai: AI):
+    interview = move_interview(session, interview_id, data, ai)
+    session.commit()
+    return _read(session, interview)
+
+
+def move_interview(session: Session, interview_id: UUID, data: RescheduleCreate, ai: AIClient | None) -> Interview:
+    """New slot, same evaluators; the candidate confirms again. The caller commits.
+    Shared by POST /interviews/{id}/reschedule and the confirmation of an AI reschedule proposal."""
     interview = _get(session, interview_id, for_update=True)
     if interview.status not in ACTIVE_INTERVIEW:
         raise Conflict(f"Only a planned interview can be rescheduled ({interview.status.value})")
     if data.starts_at <= utcnow():
         raise Unprocessable("The interview must be in the future")
     _ensure_slot_is_free(session, session.get(Application, interview.application_id),
-                         _evaluator_ids(session, interview.id), data.starts_at, data.ends_at, exclude=interview.id)
+                         _evaluator_ids(session, interview.id), data.starts_at, data.ends_at, exclude=interview.id,
+                         ai=ai)
     interview.scheduled_start, interview.scheduled_end = data.starts_at, data.ends_at
     interview.status, interview.updated_at = IS.SCHEDULED, utcnow()  # the candidate confirms the new slot
     notify(session, _participants(session, interview), NT.INTERVIEW_UPDATED, "Interview rescheduled",
            f"The interview is now planned on {data.starts_at:%d/%m/%Y %H:%M}. {data.comment or ''}".strip(),
            interview_id=interview.id)
-    session.commit()
-    return _read(session, interview)
+    return interview
 
 
 @router.post("/interviews/{interview_id}/cancel", response_model=InterviewRead)
-def cancel_interview(interview_id: UUID, data: ReasonCreate, session: SessionDep, user: Scheduler):
+def cancel_interview(interview_id: UUID, data: ReasonCreate, session: SessionDep, user: Scheduler,
+                     background: BackgroundTasks, runner: JobRunnerDep):
     interview = _get(session, interview_id, for_update=True)
     if interview.status not in ACTIVE_INTERVIEW:
         raise Conflict(f"Only a planned interview can be cancelled ({interview.status.value})")
@@ -262,6 +268,9 @@ def cancel_interview(interview_id: UUID, data: ReasonCreate, session: SessionDep
            f"The interview of {interview.scheduled_start:%d/%m/%Y %H:%M} is cancelled: {data.reason}",
            interview_id=interview.id)
     session.commit()
+    if application.status == S.SHORTLISTED:  # no interview left: AI proposals for a new one
+        background.add_task(assessor_proposals.propose_in_background, runner, application.id, user.id,
+                            "interview cancelled")
     return _read(session, interview)
 
 

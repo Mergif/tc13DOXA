@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     AI_SERVICE_KEY: str | None = None
     AI_SERVICE_TIMEOUT: float = Field(default=120.0, ge=90.0)  # seconds; LLM calls are slow
 
+    # Interview calendar rules checked on every scheduling (the AI proposals follow the same ones).
+    INTERVIEW_TIMEZONE: str = "Africa/Algiers"
+    INTERVIEW_BUFFER_MINUTES: int = Field(default=15, ge=0, le=120)  # free time around an evaluator's interviews
+    INTERVIEW_MAX_PER_DAY: int = Field(default=4, ge=1, le=20)       # interviews per evaluator per (local) day
+
     # Uploaded candidate files (CV, cover letters...): never served directly, only through
     # the API after a permission check.
     # "s3" = Neon Object Storage bucket (default when AWS_ENDPOINT_URL_S3 is set, see

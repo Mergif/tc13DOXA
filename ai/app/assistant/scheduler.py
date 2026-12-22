@@ -13,16 +13,15 @@ from datetime import date, datetime, time, timedelta
 from itertools import combinations
 from typing import Iterable, Optional
 
+from app.calendar_rules import HORIZON_DAYS, WORKDAYS, overlaps as _overlaps, working_days  # noqa: F401 (re-exported)
 from app.cv.text import keywords, plain
 from app.request_assistant.schema import Category, Requirement
 
 from .models import Evaluator, Interview, InterviewType, PlannedInterview
 
-WORKDAYS = {6, 0, 1, 2, 3}          # Python weekday(): Sunday=6, Monday=0 .. Thursday=3
 SLOT_HOURS = (9, 10, 11, 13, 14, 15, 16)
 DURATION = timedelta(minutes=45)
 MAX_PER_DAY = 4
-HORIZON_DAYS = 10                   # working days searched before giving up
 
 SOFT = {Category.language, Category.soft_skill}
 
@@ -46,8 +45,12 @@ def interview_types(requirements: list[Requirement], language: str = "fr") -> li
 _SYNONYMS = {"anglais": "english", "francais": "french", "arabe": "arabic"}
 
 
-def _norm_words(text: str) -> set[str]:
+def norm_words(text: str) -> set[str]:
+    """Keywords of a text, with FR -> EN synonyms (shared with app.assessor_match)."""
     return {_SYNONYMS.get(w, w) for w in keywords(text)}
+
+
+_norm_words = norm_words
 
 
 def covers(evaluator: Evaluator, requirement: Requirement) -> bool:
@@ -80,21 +83,8 @@ def panels(evaluators: list[Evaluator], reqs: list[Requirement]) -> list[tuple[E
 
 # ---------------- calendar ----------------
 
-def working_days(start: date, n: int = HORIZON_DAYS) -> list[date]:
-    days, d = [], start
-    while len(days) < n:
-        if d.weekday() in WORKDAYS:
-            days.append(d)
-        d += timedelta(days=1)
-    return days
-
-
 def next_working_day(today: date) -> date:
     return working_days(today + timedelta(days=1), 1)[0]
-
-
-def _overlaps(a0, a1, b0, b1) -> bool:
-    return a0 < b1 and b0 < a1
 
 
 def _half(dt: datetime) -> tuple:

@@ -10,6 +10,7 @@ from app.api.v1 import (
     jobs,
     notifications,
     postings,
+    proposals,
     recruitment,
     screening,
 )
@@ -23,6 +24,7 @@ for module in (
     applications,
     screening,
     interviews,
+    proposals,
     evaluations,
     notifications,
     ai,
